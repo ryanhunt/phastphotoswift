@@ -200,7 +200,10 @@ start, not a wake from sleep; the power-off timer is off). A repeat stayed on US
 (uptime kept counting) while the Mac polled USB, ping and SNMP every 30 s, so plain sleep does not drop it, unless
 the polling kept it awake. Still unexplained: whether the Mac sleeping (and its port power) caused the first drop.
 
-**10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
+**10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan. Use the
+harness's **PhastPhotoHarness USB** scheme (29 Nov 2026: the harness embeds the driver and switches between Wi-Fi
+and USB, so one app runs the whole pipeline over either; builds, not yet run on the iPad), and re-check a scan now
+that hardware crop is on by default (the iPad's USB scans predate it).
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.
