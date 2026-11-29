@@ -186,7 +186,19 @@ roll sign checked by eye, the scene margin on each supported OS, red-eye on real
 or iPad as well as the Mac (the simulator's Vision is fake).
 
 **10.5 USB from a Mac [HW].** ROADMAP 7.2: first run of `USBTransport` on IOUSBHost; reset after an interrupted
-session.
+session. *Started 29 Nov 2026:* CLI `--usb`; `INFO`, `STATUS` and `CAPA` work once the interface match includes
+`bConfigurationValue` (without it nothing matched and the old code called the interface "in use"). No Epson
+driver held the interface. Later that day a duplex stack of three 6x4 prints (300 dpi, 20 s with processing,
+3-8 MB/s per side) and a single-sided one (4 s) scanned over USB. Still to do: 600 dpi, a long stack, a reset.
+*Open question:* after 11.5 minutes idle with USB plugged in (sleep timer 10 minutes), the scanner had left the USB
+bus (no `idVendor` 1208 in `ioreg`) and answered neither ping, SNMP nor a Wi-Fi `status`, although Bonjour still
+listed it (cached). Earlier, asleep on Wi-Fi alone, it kept answering SNMP. Either it sleeps deeper with USB
+attached, dropping off USB and Wi-Fi, or it was switched off; check the power light, wake it with the button, and
+repeat. If sleep drops it from USB, a USB app must expect the device to vanish and come back on wake, or keep the
+scanner awake (sleep timer up to its maximum). The next morning the button press gave an uptime of 39 s (a fresh
+start, not a wake from sleep; the power-off timer is off). A repeat stayed on USB and Wi-Fi for 21 idle minutes
+(uptime kept counting) while the Mac polled USB, ping and SNMP every 30 s, so plain sleep does not drop it, unless
+the polling kept it awake. Still unexplained: whether the Mac sleeping (and its port power) caused the first drop.
 
 **10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
 

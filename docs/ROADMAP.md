@@ -15,7 +15,7 @@ no photos are committed). Port the code, not the docstrings: two upstream docstr
 First hardware runs on 27–28 November 2026 (firmware 18.60.SP14P2): `INFO`, `STATUS`, single-sided and duplex scans
 over Wi-Fi (Mac) and USB (M1 iPad Pro, 7.5); paper-end detection with hardware crop on an A4 print, two receipts
 and four 6×4 prints (1.1); and a first processing run on those four prints (Mac, `scan --process --enhance`, see
-1.1). Still open: most of the **[HW]** checklist (600 dpi, large stacks, cancel, an iPhone, USB from a Mac), the
+1.1). Still open: most of the **[HW]** checklist (600 dpi, large stacks, cancel, an iPhone), the
 raw corpus, software crop on real scans, duplicates on real rescans, and judging enhancement and red-eye on real
 photos. **[Device]** code has run on the Mac's Vision only.
 
@@ -36,7 +36,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Eye finder | 6.2 | Code done (`EyeFinder`); real flash photos unverified **[Device]** |
 | Subnet probe, transport choice, watch | 7.1, 7.3, 7.4 | Done (`SubnetProbe`, `ScannerConnection`, `ScannerWatch`) |
 | Scanner health over SNMP | PLAN 11.1–11.3 | Done (`SNMP`, `ScannerHealth`, `ScannerHealthReader`, CLI `health`); read on a real FF-680W; counters and timers labelled at the scanner (11.4) |
-| USB on macOS | 7.2 | Code done (`USBTransport`, IOUSBHost); framing tested with fake pipes, never run on a scanner **[HW]** |
+| USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans; 600 dpi, stacks and reset not yet tried **[HW]** |
 | USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB; 600 dpi, stacks, timeouts and reset not yet tried **[HW]** |
 | FastFoto import | 8.1 | Done (`FastFotoImport`) |
 | Per-print pipeline | 9.1 | Done (`PrintPipeline` in `PhastPhotoPipeline`); tested with synthetic prints and injected Vision results |
