@@ -53,10 +53,10 @@ public actor USBTransport: ScannerTransport {
     public static let bulkIn: UInt8 = 0x82
 
     #if os(iOS)
-    public static let notPluggedInMessage = "No scanner on USB: is the cable plugged in, the scanner switched on, and "
-        + "the scanner driver enabled (Settings > General > Drivers)? USB needs an iPad with an M-series chip."
+    public static let notPluggedInMessage = "No scanner on USB: is the cable plugged all the way in (a case can stop "
+        + "it), the scanner switched on, and the scanner driver enabled (Settings > General > Drivers)? USB needs an iPad with an M-series chip."
     #else
-    public static let notPluggedInMessage = "No scanner on USB: is the cable plugged in and the scanner switched on?"
+    public static let notPluggedInMessage = "No scanner on USB: is the cable plugged all the way in and the scanner switched on?"
     #endif
     public static let staleDataMessage = "The scanner sent more data than expected, probably left over from a scan "
         + "that was interrupted. Switch the scanner off and on, then try again."

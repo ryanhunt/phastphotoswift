@@ -190,7 +190,7 @@ private func transport(over pipes: FakePipes) -> USBTransport {
             guard case ScannerError.connectionFailed(let message) = error else { return false }
             return message.contains("Epson Scan")
         }
-        #expect(USBTransport.notPluggedInMessage.contains("plugged in"))
+        #expect(USBTransport.notPluggedInMessage.contains("plugged all the way in"))
     }
 
     #if os(macOS)

@@ -2,7 +2,10 @@
 
 > **Progress.** 0.3.0 (29 November 2026) has 11.1–11.3: `SNMP`, `ScannerHealth`, `ScannerHealthReader` and
 > `phastphoto health`, read on a real FF-680W. `status --raw` from 11.3 moved to 12.1. 11.4 (labelling) was done
-> at the scanner on 29 November 2026 and shipped in 0.4.0 (`ScannerHealth.counts`, `.power`): see its results below. Next: the rest of row 4's visit (10.1, 12.1 captures).
+> at the scanner on 29 November 2026 and shipped in 0.4.0 (`ScannerHealth.counts`, `.power`): see its results below.
+> 0.5.0 (29 November 2026) has USB from a Mac (10.5: info and scans) and the harness's USB build, run over USB and
+> Wi-Fi on an M1 iPad Pro (10.6). Next: the rest of row 4's visit (10.1, 12.1 captures), then 600 dpi, stacks and
+> resets over USB.
 
 What is left to build and check, in packets sized for one engineer, in the style of [ROADMAP.md](ROADMAP.md).
 Packet numbers below 10 are ROADMAP's; this plan starts at 10 and does not repeat what ROADMAP already says.
@@ -200,7 +203,13 @@ start, not a wake from sleep; the power-off timer is off). A repeat stayed on US
 (uptime kept counting) while the Mac polled USB, ping and SNMP every 30 s, so plain sleep does not drop it, unless
 the polling kept it awake. Still unexplained: whether the Mac sleeping (and its port power) caused the first drop.
 
-**10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
+**10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan. Use the
+harness's **PhastPhotoHarnessUSB** scheme (29 Nov 2026: the harness embeds the driver and switches between Wi-Fi
+and USB, so one app runs the whole pipeline over either). *Run 29 Nov 2026* on the iPad Pro M1: `INFO` and a scan
+over USB and over Wi-Fi from the one app, with hardware crop on by default. Built and signed with `xcodebuild
+-allowProvisioningUpdates` (no Xcode GUI needed), reusing the USB test host's App IDs. "No scanner driver running"
+at first was the iPad's case stopping the cable seating: the driver only runs while a scanner is attached, so the
+message now points at the cable. Still to do: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.

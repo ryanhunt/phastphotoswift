@@ -35,7 +35,7 @@ Requires iOS 16 / macOS 13 or later and Swift 6.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", from: "0.4.0"),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", from: "0.5.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "PhastPhotoScanner", package: "phastphotoswift")]),
@@ -253,6 +253,15 @@ beside XMP). The screen stays on while it scans or processes.
 duplicate. Use it in the simulator, where discovery finds nothing and Vision's face and scene results are fake
 (its OCR did read the sample's back on iOS 26.0), and on a device to measure processing without a scanner. After changing `project.yml` or adding a source file, run `xcodegen generate`
 there.
+
+**USB on an M-series iPad.** The **PhastPhotoHarnessUSB** scheme builds the same app with the USB driver from
+[Drivers/PhastPhotoUSBDriver](Drivers/PhastPhotoUSBDriver/README.md) embedded, and adds a Wi-Fi/USB switch at the
+top. It needs a paid team (DriverKit) and `HARNESS_USB_BUNDLE_ID` in `Local.xcconfig`; an App ID that already has
+the DriverKit capability (such as the USB test host's) saves registering a new one. Build it from Xcode or with
+`xcodebuild -scheme PhastPhotoHarnessUSB -allowProvisioningUpdates` (either creates the DriverKit profiles), install
+it, turn the driver on in Settings > General > Drivers, plug the scanner in, choose **USB** and tap **Check**. If it
+says "No scanner on USB", check the cable first: an iPad case can stop it going all the way in. The plain **PhastPhotoHarness** scheme stays Wi-Fi only and builds
+with any team.
 
 ## Development
 
