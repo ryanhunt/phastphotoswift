@@ -162,6 +162,11 @@ full 8.5″ width, with the height as the longest photo you expect.
   an A4 print came back 2490 × 3524 at 300 dpi, and two 80 mm receipts 938 px wide, one per page. SANE's epsonds
   backend found the same on the FF-680W (sane-backends MR 919). ffscan's own code gave 2550 × 10800 on this
   scanner. With `CRP ` there is no backing left around the print to crop in software.
+  *29 Nov 2026:* except at 600 dpi, where it still stops at the paper's end but returns the full 8.5 in width
+  (5100 px) with backing either side of a 6x4 print. A page as wide as the scan area was not cut, so it still
+  needs software crop (`ScanSettings.isCut(width:)`).
+- **The feeder takes the bottom sheet first**, as Epson's loading guide shows: a stack scans in the reverse of the
+  order it is stacked in, top to bottom.
 - **Photos added mid-scan:** a print added after `#lftd000` isn't fed; start a new `TRDT`.
 - **The 300 dpi edge strip.** The outermost columns of a 300 dpi scan differ from the grey backing; sample
   the background colour slightly inward when cropping.
@@ -178,7 +183,19 @@ then the body).
   finds the device but not its interface (macOS 27, 29 Nov 2026). Epson's driver did not hold interface 0.
 - **A command's header and its parameter block are separate bulk transfers.** Sent as one transfer, `PARA`
   is never answered.
-- An interrupted session can leave the scanner not answering: a USB reset (the same as replugging) clears it.
+- **A session that dies mid-scan (its process killed) leaves the scan running**, and while it runs the scanner
+  takes only scan commands (29 Nov 2026, macOS, firmware 18.60). It holds the dead session's last reply and
+  accepts no write until that is read. Anything but `IMG `, `CAN ` and `FIN ` (even `1C 58`, answered `UNKN`)
+  made it stop accepting writes, and so did a USB device reset mid-page (upstream's `_enter_usb`). Left unpolled
+  for about half a minute, the print in flight jams; after that only switching the scanner off and on frees USB,
+  while Wi-Fi keeps working. What frees it: read what it holds whole (a short read overruns, loses the reply and
+  stalls the pipe), poll `IMG ` until the page ends (`#pen`) and a reply carries no `#typ`, then `CAN ` and
+  `FIN `; the rest of the stack is fed out and the next `1C 58` gets `06`. To tell a fresh scanner from one
+  mid-scan without breaking that rule, send `IMG ` before `1C 58`: outside command mode it gets a one-byte NAK
+  (`15`), in command mode without a scan `INVD`. `USBTransport` does this on every open (about 0.7 s).
+- **Unplugging mid-scan** aborts the transfer (`kIOReturnAborted`, "Unable to send IO.") and resets the scanner's
+  USB side: after replugging it answers `IMG ` with the NAK of a fresh scanner.
+- **A cancel** (`CAN ` between `IMG ` polls) stops a stack within a page, with no jam.
 - Measured at 600 dpi: each side's data arrives in ~0.3 s of transfer, against ~4.5 s over Wi-Fi. A print then
   takes ~6.5 s, the scanner's own speed, for one side or both.
 

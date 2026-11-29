@@ -192,7 +192,15 @@ or iPad as well as the Mac (the simulator's Vision is fake).
 session. *Started 29 Nov 2026:* CLI `--usb`; `INFO`, `STATUS` and `CAPA` work once the interface match includes
 `bConfigurationValue` (without it nothing matched and the old code called the interface "in use"). No Epson
 driver held the interface. Later that day a duplex stack of three 6x4 prints (300 dpi, 20 s with processing,
-3-8 MB/s per side) and a single-sided one (4 s) scanned over USB. Still to do: 600 dpi, a long stack, a reset.
+3-8 MB/s per side) and a single-sided one (4 s) scanned over USB. *Afternoon, release build:* 600 dpi, three prints in
+44 s with processing (7.6 MB/s, 437 MB peak), which found that hardware crop doesn't cut the width at 600 dpi
+(fixed: such pages get software crop); a stack of 27 numbered paper pieces in 28 s, all present, in order (the
+feeder takes the bottom sheet first); Ctrl-C (`scan` had no handler; now it cancels) stops within a page with no
+jam; a session killed mid-page is recovered by the next open in 2.7 s with no jam or power cycle, after six
+attempts showed what wedges it (docs/PROTOCOL.md, USB); pulling the cable mid-scan fails at once with a clear
+message, and after replugging `status` works. `PHASTPHOTO_USB_TRACE=1` logs every USB transfer. Still to do on
+USB: hours-long idle (after about 12 idle hours with USB attached the scanner had switched itself off, with its
+power-off timer off).
 *Open question:* after 11.5 minutes idle with USB plugged in (sleep timer 10 minutes), the scanner had left the USB
 bus (no `idVendor` 1208 in `ioreg`) and answered neither ping, SNMP nor a Wi-Fi `status`, although Bonjour still
 listed it (cached). Earlier, asleep on Wi-Fi alone, it kept answering SNMP. Either it sleeps deeper with USB
