@@ -35,6 +35,7 @@ private func expectThrows(_ expected: ScannerError, sourceLocation: SourceLocati
         (Int32(bitPattern: 0xE000_02D5), ScannerError.connectionFailed(USBTransport.interfaceInUseMessage)),  // busy
         (Int32(bitPattern: 0xE000_02C0), ScannerError.connectionFailed(DriverKitPipes.goneMessage)),  // no device
         (Int32(bitPattern: 0xE000_02D9), ScannerError.connectionFailed(DriverKitPipes.goneMessage)),  // not attached
+        (Int32(bitPattern: 0xE000_02D8), ScannerError.connectionFailed(DriverKitPipes.goneMessage)),  // not ready (unplugged)
         (Int32(bitPattern: 0xE000_02EB), ScannerError.connectionFailed(DriverKitPipes.goneMessage)),  // aborted
         (Int32(0x1000_0003), ScannerError.connectionFailed(DriverKitPipes.goneMessage)),  // dead connection
         (Int32(bitPattern: 0xE000_02C2), ScannerError.connectionFailed("USB driver error 0xE00002C2.")),  // other

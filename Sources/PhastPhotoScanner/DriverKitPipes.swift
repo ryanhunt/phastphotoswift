@@ -145,6 +145,9 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
             Int32(bitPattern: 0xE000_02C0),  // kIOReturnNoDevice
             Int32(bitPattern: 0xE000_02D9),  // kIOReturnNotAttached
             Int32(bitPattern: 0xE000_02D7),  // kIOReturnOffline
+            // kIOReturnNotReady: the user client is going away (seen on an iPad Pro when the cable was pulled
+            // mid-scan); our user client also returns it once it has no driver.
+            Int32(bitPattern: 0xE000_02D8),
             Int32(bitPattern: 0xE000_02EB),  // kIOReturnAborted (the driver stopped mid-transfer)
             Int32(bitPattern: 0xE000_02ED),  // kIOReturnNotResponding
             0x1000_0003,  // MACH_SEND_INVALID_DEST: the connection died with the driver
