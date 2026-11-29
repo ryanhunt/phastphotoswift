@@ -120,7 +120,7 @@ struct ContentView: View {
                     + "(or Settings > PhastPhoto Harness > Drivers) and plug the scanner in; until then the driver "
                     + "doesn't run and the scanner can't be seen.")
             } else {
-                Text("This build is Wi-Fi only. The \"PhastPhotoHarness USB\" scheme embeds the USB driver (M-series "
+                Text("This build is Wi-Fi only. The PhastPhotoHarnessUSB scheme embeds the USB driver (M-series "
                     + "iPads, paid team).")
             }
         }

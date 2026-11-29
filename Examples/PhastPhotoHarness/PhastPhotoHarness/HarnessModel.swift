@@ -38,7 +38,7 @@ final class HarnessModel {
         var id: String { rawValue }
     }
 
-    /// Wi-Fi by default; USB is offered when this build embeds the driver (the "PhastPhotoHarness USB" target).
+    /// Wi-Fi by default; USB is offered when this build embeds the driver (the PhastPhotoHarnessUSB target).
     var connection: Connection = .wifi
     /// Whether the driver answers for a plugged-in scanner (enabled in Settings and the scanner attached).
     private(set) var usbPresent = false

@@ -201,9 +201,12 @@ start, not a wake from sleep; the power-off timer is off). A repeat stayed on US
 the polling kept it awake. Still unexplained: whether the Mac sleeping (and its port power) caused the first drop.
 
 **10.6 USB on iPad, the rest [HW].** ROADMAP 7.5: 600 dpi, a stack, timeouts, reset, unplugging mid-scan. Use the
-harness's **PhastPhotoHarness USB** scheme (29 Nov 2026: the harness embeds the driver and switches between Wi-Fi
-and USB, so one app runs the whole pipeline over either; builds, not yet run on the iPad), and re-check a scan now
-that hardware crop is on by default (the iPad's USB scans predate it).
+harness's **PhastPhotoHarnessUSB** scheme (29 Nov 2026: the harness embeds the driver and switches between Wi-Fi
+and USB, so one app runs the whole pipeline over either). *Run 29 Nov 2026* on the iPad Pro M1: `INFO` and a scan
+over USB and over Wi-Fi from the one app, with hardware crop on by default. Built and signed with `xcodebuild
+-allowProvisioningUpdates` (no Xcode GUI needed), reusing the USB test host's App IDs. "No scanner driver running"
+at first was the iPad's case stopping the cable seating: the driver only runs while a scanner is attached, so the
+message now points at the cable. Still to do: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.
