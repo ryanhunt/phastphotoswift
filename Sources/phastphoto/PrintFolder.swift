@@ -369,7 +369,8 @@ struct RawScanFiles {
             width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
             height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
         }
+        // a full-width raw (600 dpi on firmware 18.60) was not cut, whatever the scan settings
         return ScannedPage(index: index, side: side, width: width, height: height, jpeg: data,
-                           hardwareCropped: hardwareCropped)
+                           hardwareCropped: hardwareCropped && !ScanSettings.isFullFeederWidth(width))
     }
 }

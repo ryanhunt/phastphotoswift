@@ -65,16 +65,25 @@ struct TestFailure: Error {}
         #expect(await scanner.parameterBlocks == [ScanSettings().parameterBlock()])
     }
 
-    /// Pages say whether the scanner cut them to the paper, so processing can skip software crop.
-    @Test(arguments: [true, false])
-    func pagesCarryHardwareCrop(hardwareCrop: Bool) async throws {
+    /// Pages say whether the scanner cut them to the paper, so processing can skip software crop. A page as wide as
+    /// the scan area was not cut (firmware 18.60 at 600 dpi) and keeps software crop.
+    @Test(arguments: [(true, 1822, true), (false, 1822, false), (true, 2550, false)])
+    func pagesCarryHardwareCrop(hardwareCrop: Bool, width: Int, cut: Bool) async throws {
         let scanner = SimulatedScanner()
-        await scanner.configure { $0.imageReplies = Self.onePrintDuplex(fakeScanJPEG(), fakeScanJPEG()) }
+        let pen = String(format: "#peni%07di0001200", width)
+        await scanner.configure {
+            $0.imageReplies = [
+                .init(fields: "#psti0002550d000i0010800#typIMGA", body: fakeScanJPEG(width: width)),
+                .init(fields: "\(pen)#typIMGA"),
+                .init(fields: "#psti0002550d000i0010800#typIMGB", body: fakeScanJPEG(width: width)),
+                .init(fields: "\(pen)#lftd000#typIMGB"),
+            ]
+        }
         var flags: [Bool] = []
         try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
             for try await page in session.pages(ScanSettings(hardwareCrop: hardwareCrop)) { flags.append(page.hardwareCropped) }
         }
-        #expect(flags == [hardwareCrop, hardwareCrop])
+        #expect(flags == [cut, cut])
         #expect(ScannedPage(index: 0, side: .a, width: 1, height: 1, jpeg: Data(), hardwareCropped: hardwareCrop)
             .relabelled(as: .b).hardwareCropped == hardwareCrop)
     }

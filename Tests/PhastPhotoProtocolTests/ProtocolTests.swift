@@ -115,6 +115,19 @@ import Testing
         #expect(ScanSettings.acquisitionWidth(widthInches: 1, resolution: 300) == 600)
     }
 
+    /// Firmware 18.60 cuts the width at 300 dpi but not at 600 (29 Nov 2026): a full-width page still has backing.
+    @Test func onlyNarrowerPagesCountAsCut() {
+        let at300 = ScanSettings(resolution: 300), at600 = ScanSettings(resolution: 600)
+        #expect(at300.isCut(width: 1822) && at600.isCut(width: 3551))  // 6x4 prints, cut
+        #expect(!at600.isCut(width: 5100) && !at300.isCut(width: 2550))  // the full scan width: not cut
+        #expect(!ScanSettings(resolution: 300, hardwareCrop: false).isCut(width: 1822))
+        #expect(ScanSettings(resolution: 600, widthInches: 6.5).isCut(width: 3800))
+        #expect(!ScanSettings(resolution: 600, widthInches: 6.5).isCut(width: 3900))
+        #expect(ScanSettings.isFullFeederWidth(5100) && ScanSettings.isFullFeederWidth(2550))
+        #expect(!ScanSettings.isFullFeederWidth(1822) && !ScanSettings.isFullFeederWidth(3551))
+        #expect(!ScanSettings.isFullFeederWidth(2490))  // an A4 print cut at 300 dpi (8.3 in)
+    }
+
     @Test func validation() throws {
         try ScanSettings().validate()
         #expect(throws: ScanSettings.ValidationError.unsupportedResolution(500)) { try ScanSettings(resolution: 500).validate() }
