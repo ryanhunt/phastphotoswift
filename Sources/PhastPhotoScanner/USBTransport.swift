@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import PhastPhotoProtocol
 #if os(macOS)
 import IOKit
 import IOUSBHost
@@ -9,11 +10,12 @@ import IOUSBHost
 /// that is IOUSBHost (``IOUSBHostPipes``); on iPadOS it is the PhastPhoto USB driver extension
 /// (``DriverKitPipes``). Tests supply a fake, because the real ones need the scanner.
 protocol USBPipes: Sendable {
-    /// One bulk OUT transfer of exactly `data` (endpoint `0x01`). Throws ``ScannerError/timedOut`` on timeout.
-    func write(_ data: Data) async throws
+    /// One bulk OUT transfer of exactly `data` (endpoint `0x01`). Throws ``ScannerError/timedOut`` on timeout:
+    /// `timeout`, or the pipes' own when `nil`.
+    func write(_ data: Data, timeout: Duration?) async throws
     /// One bulk IN transfer asking for up to `maxLength` bytes (endpoint `0x82`). Throws
-    /// ``ScannerError/timedOut`` on timeout.
-    func read(maxLength: Int) async throws -> Data
+    /// ``ScannerError/timedOut`` on timeout (`timeout`, or the pipes' own when `nil`).
+    func read(maxLength: Int, timeout: Duration?) async throws -> Data
     /// Reset the device (the same as replugging the cable). The interface must be re-claimed afterwards.
     ///
     /// Reads throw ``USBStaleData`` when the scanner sends more than was asked for (a USB overrun).
@@ -41,8 +43,9 @@ struct USBStaleData: Error {}
 /// driver extension (`Drivers/PhastPhotoUSBDriver`), the user enables it in Settings, and this transport talks
 /// to it (``DriverKitPipes``). iPhones and iPads without an M-series chip can't load drivers: use Wi-Fi.
 ///
-/// **Unverified.** The framing (``transfer(_:replyLength:)``) is unit tested with a fake; IOUSBHost and the
-/// driver extension have only been compiled, never run against a scanner.
+/// **Checked on hardware** (FF-680W, firmware 18.60): IOUSBHost from a Mac and the driver extension on an M1 iPad
+/// Pro, for info, status and scans; on the Mac also a cancel and recovery after a session killed mid-page (29 Nov
+/// 2026). The framing (``transfer(_:replyLength:)``) is unit tested with a fake.
 public actor USBTransport: ScannerTransport {
     public static let vendorID = 0x04B8
     public static let productID = 0x016B
@@ -58,6 +61,9 @@ public actor USBTransport: ScannerTransport {
     #else
     public static let notPluggedInMessage = "No scanner on USB: is the cable plugged all the way in and the scanner switched on?"
     #endif
+    public static let disconnectedMessage = "The scanner was unplugged from USB or switched off."
+    public static let notAnsweringMessage = "The scanner isn't answering on USB. If a print is stuck, clear it; then "
+        + "switch the scanner off and on and try again."
     public static let staleDataMessage = "The scanner sent more data than expected, probably left over from a scan "
         + "that was interrupted. Switch the scanner off and on, then try again."
     public static let interfaceInUseMessage =
@@ -71,11 +77,19 @@ public actor USBTransport: ScannerTransport {
     public nonisolated let timeout: Duration
     /// How long to wait after a device reset before claiming the interface again (upstream `time.sleep(2)`).
     nonisolated let settleDelay: Duration
+    /// The first transfer's timeout: short, because a scanner left mid-scan doesn't take a write until its last
+    /// reply is read, and waiting the full ``timeout`` for that only delays the recovery.
+    nonisolated let firstTransferTimeout: Duration
+    /// Each step of ending an interrupted scan (``endInterruptedScan(on:timeout:)``).
+    nonisolated let recoveryTimeout: Duration
+    /// The check for an interrupted scan on every ``open()`` (``interruptedScanRunning(on:timeout:)``): its first
+    /// read waits this long when nothing is pending, which is the usual case.
+    nonisolated let probeTimeout: Duration
 
     private let makePipes: @Sendable () async throws -> any USBPipes
     private var pipes: (any USBPipes)?
-    /// True until the first transfer after ``open()`` succeeds. A timeout there means the scanner was left
-    /// mid-command by an interrupted session, and a reset clears it.
+    /// True until the first transfer after ``open()``. A timeout or leftover data there means another session
+    /// ended mid-scan: ``endInterruptedScan(on:timeout:)`` ends it, a reset as the last resort.
     private var awaitingFirstTransfer = false
 
     #if os(macOS)
@@ -94,9 +108,14 @@ public actor USBTransport: ScannerTransport {
     }
     #endif
 
-    init(timeout: Duration, settleDelay: Duration, makePipes: @escaping @Sendable () async throws -> any USBPipes) {
+    init(timeout: Duration, settleDelay: Duration, firstTransferTimeout: Duration = .seconds(5),
+         recoveryTimeout: Duration = .seconds(2), probeTimeout: Duration = .milliseconds(300),
+         makePipes: @escaping @Sendable () async throws -> any USBPipes) {
         self.timeout = timeout
         self.settleDelay = settleDelay
+        self.firstTransferTimeout = min(firstTransferTimeout, timeout)
+        self.recoveryTimeout = min(recoveryTimeout, timeout)
+        self.probeTimeout = min(probeTimeout, timeout)
         self.makePipes = makePipes
     }
 
@@ -117,7 +136,8 @@ public actor USBTransport: ScannerTransport {
 
     public func open() async throws {
         guard pipes == nil else { return }
-        pipes = try await makePipes()
+        let opened = try await makePipes()
+        pipes = ProcessInfo.processInfo.environment["PHASTPHOTO_USB_TRACE"] != nil ? TracingPipes(opened) : opened
         awaitingFirstTransfer = true
     }
 
@@ -125,30 +145,119 @@ public actor USBTransport: ScannerTransport {
     /// answered); empty chunks send nothing; then one read of up to `replyLength` bytes.
     public func transfer(_ chunks: [Data], replyLength: Int) async throws -> Data {
         guard let pipes else { throw ScannerError.notConnected }
+        guard awaitingFirstTransfer else {
+            do {
+                return try await Self.exchange(chunks, replyLength: replyLength, on: pipes)
+            } catch is USBStaleData {
+                throw ScannerError.connectionFailed(Self.staleDataMessage)
+            }
+        }
+        awaitingFirstTransfer = false
+        // Before the first command: is another session's scan still running? Anything but scan commands (even
+        // FS X, which is not one) wedges a scanner mid-scan, so that has to be found out with IMG and ended first.
+        if (try? await Self.interruptedScanRunning(on: pipes, timeout: probeTimeout)) ?? true {
+            try? await Self.endInterruptedScan(on: pipes, timeout: recoveryTimeout)
+        }
         do {
-            let reply = try await Self.exchange(chunks, replyLength: replyLength, on: pipes)
-            awaitingFirstTransfer = false
-            return reply
-        } catch where awaitingFirstTransfer && Self.leftMidCommand(error) {
-            // upstream `_enter_usb`: the scanner was left mid-command; reset, wait, claim again, retry once.
-            // Upstream resets on a timeout; leftover data from an interrupted scan (an overrun) is the same state.
-            awaitingFirstTransfer = false
+            return try await Self.firstExchange(chunks, replyLength: replyLength, on: pipes, timeout: firstTransferTimeout)
+        } catch where Self.leftMidCommand(error) {
+            // A session that ended mid-scan (its app killed or crashed) leaves the scanner holding its last reply:
+            // it takes no write until that is read, and the print in flight jams if nobody acts within about half
+            // a minute. Read what it holds, let the page finish, end the scan with CAN and FIN, and retry. Seen on
+            // the FF-680W (29 Nov 2026): that freed it with the print ejected, while a device reset mid-page
+            // (upstream's `_enter_usb`, kept below as the last resort) jammed the print and left USB unanswered
+            // until the scanner was switched off and on.
+            if (try? await Self.endInterruptedScan(on: pipes, timeout: recoveryTimeout)) != nil,
+               let reply = try? await Self.exchange(chunks, replyLength: replyLength, on: pipes) {
+                return reply
+            }
             try await reset()
             do {
                 return try await Self.exchange(chunks, replyLength: replyLength, on: pipes)
             } catch is USBStaleData {
                 throw ScannerError.connectionFailed(Self.staleDataMessage)
+            } catch ScannerError.timedOut {
+                throw ScannerError.connectionFailed(Self.notAnsweringMessage)
             }
         } catch is USBStaleData {
             throw ScannerError.connectionFailed(Self.staleDataMessage)
         }
     }
 
-    /// A first-transfer failure that a reset clears: no answer, or leftovers of an interrupted session.
+    /// A first-transfer failure that may be an interrupted session: no answer, or its leftovers.
     static func leftMidCommand(_ error: Error) -> Bool {
         if error is USBStaleData { return true }
         if case ScannerError.timedOut = error { return true }
         return false
+    }
+
+    /// As large as any one transfer the scanner sends (a 1 MiB `#BSZ` block; a header is a transfer of its own), so
+    /// draining never overruns. No larger: the iPad driver refuses transfers over `PPUSB_MAX_TRANSFER` (1 MiB).
+    static let drainLength = 1 << 20
+
+    /// The first exchange after ``open()``: like ``exchange(_:replyLength:on:timeout:)``, but the read has room
+    /// for anything. A reply longer than asked for is a dead session's, not ours: read whole it can be dropped,
+    /// where a short read would overrun, lose it and stall the pipe (seen on the FF-680W).
+    static func firstExchange(_ chunks: [Data], replyLength: Int, on pipes: any USBPipes,
+                              timeout: Duration) async throws -> Data {
+        for chunk in chunks where !chunk.isEmpty {
+            try await pipes.write(chunk, timeout: timeout)
+        }
+        guard replyLength > 0 else { return Data() }
+        let reply = try await pipes.read(maxLength: drainLength, timeout: timeout)
+        guard reply.count <= replyLength else { throw USBStaleData() }
+        return reply
+    }
+
+    /// Most `IMG ` polls spent letting an interrupted page finish.
+    static let maxRecoveryPolls = 64
+
+    /// Whether another session is still open on the scanner (a scan running, or command mode left without `FIN `),
+    /// found without sending anything but `IMG `: something left to read, `IMG ` not taken, or any ESC/I-2 reply
+    /// (`IMG ` mid-scan, `INVD` in command mode). Outside command mode the scanner answers `IMG ` with one byte;
+    /// that byte is read and false returned. Seen on the FF-680W (29 Nov 2026): a scanner left idle mid-page
+    /// answered `FS X` with `UNKN` and then took no more writes, while one sent only `IMG `, `CAN ` and `FIN `
+    /// finished cleanly; in command mode `FS X` also gets `UNKN`.
+    static func interruptedScanRunning(on pipes: any USBPipes, timeout: Duration) async throws -> Bool {
+        if let leftover = try? await pipes.read(maxLength: drainLength, timeout: timeout), !leftover.isEmpty { return true }
+        guard try await pollImage(on: pipes, timeout: timeout) != nil else {
+            _ = try? await pipes.read(maxLength: drainLength, timeout: timeout)  // nothing more expected; be sure
+            return false
+        }
+        return true
+    }
+
+    /// One `IMG ` poll, its body read too. `nil` when the answer is no ESC/I-2 header (a one-byte NAK outside
+    /// command mode).
+    static func pollImage(on pipes: any USBPipes, timeout: Duration) async throws -> ESCI2ReplyHeader? {
+        try await pipes.write(ESCI2Command.image.requestHeader(parameterLength: 0), timeout: timeout)
+        var reply = try await pipes.read(maxLength: drainLength, timeout: timeout)
+        guard reply.count >= 64, let header = try? ESCI2ReplyHeader(reply.prefix(64)) else { return nil }
+        while reply.count < 64 + header.bodyLength {  // the body, when it didn't come with the header
+            let more = try await pipes.read(maxLength: drainLength, timeout: timeout)
+            guard !more.isEmpty else { break }
+            reply += more
+        }
+        return header
+    }
+
+    /// Ends a scan another session left running: reads whatever the scanner still holds (the rest of the reply
+    /// that session never read), polls `IMG ` until nothing is in flight (the page ends and the next reply carries
+    /// no `#typ`), then sends `CAN ` and `FIN `. The scanner took `CAN ` at that point; whether it does mid-page
+    /// is untested. Throws if the scanner doesn't take them.
+    static func endInterruptedScan(on pipes: any USBPipes, timeout: Duration) async throws {
+        for _ in 0 ..< 64 {
+            guard let leftover = try? await pipes.read(maxLength: drainLength, timeout: timeout), !leftover.isEmpty else { break }
+        }
+        for _ in 0 ..< maxRecoveryPolls {
+            // not in a scan: no ESC/I-2 header or `INVD`
+            guard let header = try await pollImage(on: pipes, timeout: timeout), !header.isInvalidCommand else { break }
+            if !header.fields.contains("typ") { break }
+        }
+        for command in [ESCI2Command.cancel, .finish] {
+            try await pipes.write(command.requestHeader(parameterLength: 0), timeout: timeout)
+            _ = try await pipes.read(maxLength: drainLength, timeout: timeout)
+        }
     }
 
     /// Reset the device, wait for it to come back (2 s) and claim the interface again.
@@ -166,14 +275,56 @@ public actor USBTransport: ScannerTransport {
         await pipes.release()
     }
 
-    static func exchange(_ chunks: [Data], replyLength: Int, on pipes: any USBPipes) async throws -> Data {
+    static func exchange(_ chunks: [Data], replyLength: Int, on pipes: any USBPipes,
+                         timeout: Duration? = nil) async throws -> Data {
         for chunk in chunks where !chunk.isEmpty {
-            try await pipes.write(chunk)
+            try await pipes.write(chunk, timeout: timeout)
         }
         guard replyLength > 0 else { return Data() }
-        let reply = try await pipes.read(maxLength: replyLength)
+        let reply = try await pipes.read(maxLength: replyLength, timeout: timeout)
         return reply.count > replyLength ? reply.prefix(replyLength) : reply
     }
+}
+
+/// Logs every pipe call to standard error with its result and time, when `PHASTPHOTO_USB_TRACE` is set: for
+/// diagnosing a scanner on the bench. ESC/I-2 headers are shown as text, other data by length.
+final class TracingPipes: USBPipes {
+    private let base: any USBPipes
+    init(_ base: any USBPipes) { self.base = base }
+
+    private func log<T>(_ what: String, _ body: () async throws -> T, describe: (T) -> String) async throws -> T {
+        let clock = ContinuousClock(), start = clock.now
+        do {
+            let result = try await body()
+            Self.emit("\(what) -> \(describe(result)) [\(clock.now - start)]")
+            return result
+        } catch {
+            Self.emit("\(what) !! \(error) [\(clock.now - start)]")
+            throw error
+        }
+    }
+
+    private static func emit(_ line: String) {
+        FileHandle.standardError.write(Data("usb: \(line)\n".utf8))
+    }
+
+    static func show(_ data: Data) -> String {
+        if data.count >= 12, data[data.startIndex + 4] == UInt8(ascii: "x") {
+            let text = String(decoding: data.prefix(64), as: UTF8.self).replacingOccurrences(of: "#---", with: "")
+            return "\"\(text.filter { $0.isASCII && !$0.isNewline })\" (\(data.count) B)"
+        }
+        return data.count <= 4 ? data.map { String(format: "%02X", $0) }.joined(separator: " ") : "\(data.count) B"
+    }
+
+    func write(_ data: Data, timeout: Duration?) async throws {
+        try await log("write \(Self.show(data)) t=\(timeout.map { "\($0)" } ?? "default")", { try await base.write(data, timeout: timeout) }) { "ok" }
+    }
+    func read(maxLength: Int, timeout: Duration?) async throws -> Data {
+        try await log("read \(maxLength) t=\(timeout.map { "\($0)" } ?? "default")", { try await base.read(maxLength: maxLength, timeout: timeout) }) { Self.show($0) }
+    }
+    func resetDevice() async throws { try await log("reset", { try await base.resetDevice() }) { "ok" } }
+    func reclaim() async throws { try await log("reclaim", { try await base.reclaim() }) { "ok" } }
+    func release() async { await base.release() }
 }
 
 // MARK: - IOUSBHost
@@ -189,7 +340,11 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     private var inPipe: IOUSBHostPipe?
 
     private init(timeout: Duration) {
-        timeoutSeconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+        timeoutSeconds = Self.seconds(timeout)
+    }
+
+    private static func seconds(_ d: Duration) -> TimeInterval {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 
     static func claim(timeout: Duration) async throws -> IOUSBHostPipes {
@@ -229,7 +384,8 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         try await onQueue { try self.claimBlocking() }
     }
 
-    func write(_ data: Data) async throws {
+    func write(_ data: Data, timeout: Duration?) async throws {
+        let seconds = timeout.map(Self.seconds) ?? timeoutSeconds
         try await onQueue {
             guard let pipe = self.outPipe, let interface = self.interface else { throw ScannerError.notConnected }
             guard let buffer = try? interface.ioData(withCapacity: data.count) else {
@@ -237,18 +393,25 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
             }
             buffer.replaceBytes(in: NSRange(location: 0, length: data.count), withBytes: [UInt8](data))
             var sent = 0
-            try Self.perform { try pipe.__sendIORequest(with: buffer, bytesTransferred: &sent, completionTimeout: self.timeoutSeconds) }
+            try Self.perform { try pipe.__sendIORequest(with: buffer, bytesTransferred: &sent, completionTimeout: seconds) }
         }
     }
 
-    func read(maxLength: Int) async throws -> Data {
-        try await onQueue {
+    func read(maxLength: Int, timeout: Duration?) async throws -> Data {
+        let seconds = timeout.map(Self.seconds) ?? timeoutSeconds
+        return try await onQueue {
             guard let pipe = self.inPipe, let interface = self.interface else { throw ScannerError.notConnected }
             guard let buffer = try? interface.ioData(withCapacity: maxLength) else {
                 throw ScannerError.connectionFailed("Couldn't allocate a USB buffer.")
             }
             var received = 0
-            try Self.perform { try pipe.__sendIORequest(with: buffer, bytesTransferred: &received, completionTimeout: self.timeoutSeconds) }
+            do {
+                try Self.perform { try pipe.__sendIORequest(with: buffer, bytesTransferred: &received, completionTimeout: seconds) }
+            } catch is USBStaleData {
+                // an overrun leaves the pipe stalled, and every later read would fail at once: clear it
+                try? pipe.clearStall()
+                throw USBStaleData()
+            }
             return Data(bytes: buffer.bytes, count: min(received, maxLength))
         }
     }
@@ -314,17 +477,35 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         Int(Int32(truncatingIfNeeded: kIOReturnTimeout)), Int(Int32(bitPattern: 0xE000_4051)),
     ]
 
-    /// `kIOReturnOverrun`: the device sent more than the read asked for.
-    private static let overrunCode = Int(Int32(bitPattern: 0xE000_02E8))
+    /// `kIOReturnOverrun`: the device sent more than the read asked for. IOUSBHost then stalls the pipe, and
+    /// later transfers fail with `kUSBHostReturnPipeStalled` (0xE0005000) until it is cleared.
+    private static let overrunCodes: Set<Int> = [
+        Int(Int32(bitPattern: 0xE000_02E8)), Int(Int32(bitPattern: 0xE000_5000)),
+    ]
 
     /// Maps IOUSBHost's timeout error to ``ScannerError/timedOut`` and an overrun to ``USBStaleData``.
+    /// The scanner went away mid-transfer: `kIOReturnNoDevice`, `kIOReturnNotAttached`, `kIOReturnOffline`, and
+    /// `kIOReturnAborted`, which is what pulling the cable mid-scan gave ("Unable to send IO.", 29 Nov 2026).
+    private static let goneCodes: Set<Int> = [
+        Int(Int32(bitPattern: 0xE000_02C0)), Int(Int32(bitPattern: 0xE000_02D9)),
+        Int(Int32(bitPattern: 0xE000_02D7)), Int(Int32(bitPattern: 0xE000_02EB)),
+    ]
+
+    /// The library's error for an IOUSBHost error: a timeout, leftover data (an overrun or a stalled pipe), the
+    /// scanner gone, or the error itself.
+    static func mapped(_ error: Error) -> Error {
+        let code = (error as NSError).code
+        if timeoutCodes.contains(code) { return ScannerError.timedOut }
+        if overrunCodes.contains(code) { return USBStaleData() }
+        if goneCodes.contains(code) { return ScannerError.connectionFailed(USBTransport.disconnectedMessage) }
+        return error
+    }
+
     private static func perform(_ body: () throws -> Void) throws {
         do {
             try body()
-        } catch let error as NSError where Self.timeoutCodes.contains(error.code) {
-            throw ScannerError.timedOut
-        } catch let error as NSError where error.code == Self.overrunCode {
-            throw USBStaleData()
+        } catch {
+            throw mapped(error)
         }
     }
 

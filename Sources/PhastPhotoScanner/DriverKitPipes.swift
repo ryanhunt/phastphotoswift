@@ -24,8 +24,7 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
 
     init(serverName: String?, timeout: Duration, reappearTimeout: TimeInterval = 10) {
         self.serverName = serverName
-        let ms = Double(timeout.components.seconds) * 1000 + Double(timeout.components.attoseconds) / 1e15
-        timeoutMilliseconds = max(1, UInt32(clamping: Int(ms.rounded(.up))))
+        timeoutMilliseconds = Self.milliseconds(timeout)
         self.reappearTimeout = reappearTimeout
     }
 
@@ -39,22 +38,30 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
         withServerName(serverName) { ppusb_driver_present($0) }
     }
 
-    func write(_ data: Data) async throws {
+    /// A timeout in whole milliseconds, at least 1 (0 would mean no timeout).
+    static func milliseconds(_ d: Duration) -> UInt32 {
+        let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+        return max(1, UInt32(clamping: Int(ms.rounded(.up))))
+    }
+
+    func write(_ data: Data, timeout: Duration?) async throws {
         guard !data.isEmpty else { return }
+        let ms = timeout.map(Self.milliseconds) ?? timeoutMilliseconds
         try await onQueue {
             let status = data.withUnsafeBytes { bytes in
-                ppusb_write(self.connection, bytes.baseAddress, bytes.count, self.timeoutMilliseconds)
+                ppusb_write(self.connection, bytes.baseAddress, bytes.count, ms)
             }
             try Self.check(status, during: "write")
         }
     }
 
-    func read(maxLength: Int) async throws -> Data {
-        try await onQueue {
+    func read(maxLength: Int, timeout: Duration?) async throws -> Data {
+        let ms = timeout.map(Self.milliseconds) ?? timeoutMilliseconds
+        return try await onQueue {
             var buffer = [UInt8](repeating: 0, count: maxLength)
             var received = 0
             let status = buffer.withUnsafeMutableBytes { bytes in
-                ppusb_read(self.connection, bytes.baseAddress, bytes.count, self.timeoutMilliseconds, &received)
+                ppusb_read(self.connection, bytes.baseAddress, bytes.count, ms, &received)
             }
             try Self.check(status, during: "read")
             return Data(buffer.prefix(received))
