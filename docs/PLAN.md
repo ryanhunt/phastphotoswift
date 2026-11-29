@@ -4,8 +4,9 @@
 > `phastphoto health`, read on a real FF-680W. `status --raw` from 11.3 moved to 12.1. 11.4 (labelling) was done
 > at the scanner on 29 November 2026 and shipped in 0.4.0 (`ScannerHealth.counts`, `.power`): see its results below.
 > 0.5.0 (29 November 2026) has USB from a Mac (10.5: info and scans) and the harness's USB build, run over USB and
-> Wi-Fi on an M1 iPad Pro (10.6). Next: the rest of row 4's visit (10.1, 12.1 captures), then 600 dpi, stacks and
-> resets over USB.
+> Wi-Fi on an M1 iPad Pro (10.6). 0.5.1 and 0.5.2 finished the Mac USB checks (10.5) and recovery on the iPad;
+> the iPhone ran over Wi-Fi on 29 November 2026 (10.7). Next: the rest of row 4's visit (10.1, 12.1 captures),
+> then 600 dpi, timeouts and unplugging over USB on the iPad (10.6).
 
 What is left to build and check, in packets sized for one engineer, in the style of [ROADMAP.md](ROADMAP.md).
 Packet numbers below 10 are ROADMAP's; this plan starts at 10 and does not repeat what ROADMAP already says.
@@ -226,6 +227,16 @@ ejected those sheets; the status parser read only the body and said Ready (fixed
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.
+*Done 29 Nov 2026 (iPhone 15 Pro Max, iOS 27.2.1, release build, 3.3 GB available to the app):* the permission
+prompt appears on the first Find scanners; after a refusal discovery stops with "Local network access denied" and an
+Open Settings button; once allowed, the scanner is listed within 7 s and `INFO` answers in 0.14 s. Three numbered
+paper pieces, duplex: at 300 dpi 5.3 s for the stack (1.2-2.0 MB/s, hardware crop to 6x4 in), 0.11-0.36 s and at
+most 173 MB peak to process a print; at 600 dpi 45 s (1.0-1.3 MB/s, full-width pages cropped in software to
+3570x2540), 1.0-1.3 s and at most 413 MB peak per print. 45 s is what three prints took over USB from a Mac at
+7.6 MB/s (10.5): at 600 dpi the scanner, not Wi-Fi, sets the pace (a side every 6-8 s). Back text: a lone pen
+"1" and "2-" kept two backs at 300 dpi on the phone, but not at 600 dpi, nor when the Mac reprocessed the same
+300 dpi raws (each skipped as blank, ink under 0.01): Vision's reading of a single pen mark differs by platform and
+resolution. Judge that on real handwritten backs (10.4), not on these marks.
 
 ## Phase 11: scanner health
 

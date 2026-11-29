@@ -15,7 +15,8 @@ no photos are committed). Port the code, not the docstrings: two upstream docstr
 First hardware runs on 27–28 November 2026 (firmware 18.60.SP14P2): `INFO`, `STATUS`, single-sided and duplex scans
 over Wi-Fi (Mac) and USB (M1 iPad Pro, 7.5); paper-end detection with hardware crop on an A4 print, two receipts
 and four 6×4 prints (1.1); and a first processing run on those four prints (Mac, `scan --process --enhance`, see
-1.1). Still open: most of the **[HW]** checklist (600 dpi, large stacks, cancel, an iPhone), the
+1.1). Later checks: USB from a Mac (7.2) and an iPhone over Wi-Fi at 300 and 600 dpi (PLAN 10.7). Still open:
+the rest of the **[HW]** checklist (cover open, lock expiry, Epson Scan 2 holding the scanner, sleep), the
 raw corpus, software crop on real scans, duplicates on real rescans, and judging enhancement and red-eye on real
 photos. **[Device]** code has run on the Mac's Vision only.
 
