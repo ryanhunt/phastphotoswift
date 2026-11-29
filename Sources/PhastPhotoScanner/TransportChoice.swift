@@ -56,7 +56,7 @@ public enum ScannerConnection {
         )
     }
 
-    public static let noUSBMessage = "No scanner on USB: is the cable plugged in? (USB needs a Mac, or an iPad with an "
+    public static let noUSBMessage = "No scanner on USB: is the cable plugged all the way in? (USB needs a Mac, or an iPad with an "
         + "M-series chip and the scanner driver enabled in Settings > General > Drivers.)"
     public static let noScannerMessage = "No Epson scanner found on the network; is it on and on the same Wi-Fi?"
 

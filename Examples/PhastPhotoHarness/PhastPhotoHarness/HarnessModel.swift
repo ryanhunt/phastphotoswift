@@ -197,7 +197,7 @@ final class HarnessModel {
     /// and from the USB row's button.
     func refreshUSB() {
         let present = USBTransport.isScannerPresent(driverBundleID: Self.driverBundleID)
-        if present != usbPresent { log(present ? "USB: scanner driver found" : "USB: no scanner driver running") }
+        if present != usbPresent { log(present ? "USB: scanner found (driver running)" : "USB: no scanner (cable, power or driver)") }
         usbPresent = present
     }
 

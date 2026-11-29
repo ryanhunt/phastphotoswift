@@ -96,10 +96,16 @@ struct ContentView: View {
                 .disabled(model.isBusy)
                 if model.connection == .usb {
                     HStack {
-                        Label(model.usbPresent ? "Scanner driver running" : "No scanner driver running",
+                        Label(model.usbPresent ? "Scanner found on USB" : "No scanner on USB",
                               systemImage: model.usbPresent ? "cable.connector" : "cable.connector.slash")
                         Spacer()
                         Button("Check") { model.refreshUSB() }
+                    }
+                    if !model.usbPresent {
+                        // the driver only runs while a scanner is attached, so the cable is the usual cause
+                        Text("Check the cable is all the way in (a case can stop it) and the scanner is on, then "
+                             + "that the driver is on in Settings > General > Drivers.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                     Button("Open Settings") { model.openSettings() }
                 }
