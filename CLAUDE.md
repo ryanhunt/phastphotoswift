@@ -58,6 +58,11 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
 - Send `#BSZ` (1 MiB): without it every 64 KB block costs two Wi-Fi round trips.
 - Prefer IPv4: Bonjour names also resolve to IPv6 link-local, and an IPv6 session once left an invisible lock.
 - USB: same commands as raw bulk transfers, no lock; header and parameter block must be **separate** writes.
+- USB, a session killed mid-scan: the scan keeps running and the scanner takes only `IMG `, `CAN `, `FIN ` until
+  it ends. `1C 58` or a device reset then wedges USB until a power cycle, and the print jams after ~30 s unpolled.
+  `USBTransport.open` probes with `IMG ` first and ends such a scan (docs/PROTOCOL.md). Never read a USB reply into
+  a buffer shorter than it could be: the overrun loses it and stalls the pipe.
+- The feeder takes the **bottom** sheet first. At 600 dpi hardware crop cuts the length but not the width.
 - Paper-end detection (`PEDT`) needs hardware crop (`CRP `) on firmware 18.60: without it every page is the full
   `#ACQ` height (36 in) and a stack stops after one print. `ScanSettings.hardwareCrop` is on by default; its pages
   (`ScannedPage.hardwareCropped`) have no backing, so the pipeline must not crop them in software. (ffscan, on

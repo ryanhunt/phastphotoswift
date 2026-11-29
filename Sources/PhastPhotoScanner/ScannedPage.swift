@@ -45,7 +45,8 @@ public struct ScannedPage: Hashable, Sendable {
     public let jpeg: Data
     public let stats: TransferStats
     /// Scanned with ``ScanSettings/hardwareCrop``: the image is cut to the paper, with no backing around it.
-    /// Software crop needs that backing to find the print, so the pipeline skips it for these pages.
+    /// Software crop needs that backing to find the print, so the pipeline skips it for these pages. False when the
+    /// scanner returned the full scan width (``ScanSettings/isCut(width:)``): those pages still have backing.
     public let hardwareCropped: Bool
 
     public init(index: Int, side: Side, width: Int, height: Int, jpeg: Data, stats: TransferStats = TransferStats(),

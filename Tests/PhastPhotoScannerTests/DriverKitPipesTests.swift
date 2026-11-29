@@ -91,8 +91,8 @@ private func expectThrows(_ expected: ScannerError, sourceLocation: SourceLocati
     /// Transfers without a connection fail instead of calling into nothing.
     @Test func transfersWithoutAConnectionFail() async {
         let pipes = DriverKitPipes(serverName: Self.absent, timeout: .seconds(1))
-        await #expect(throws: ScannerError.self) { try await pipes.write(Data([1])) }
-        await #expect(throws: ScannerError.self) { _ = try await pipes.read(maxLength: 64) }
+        await #expect(throws: ScannerError.self) { try await pipes.write(Data([1]), timeout: nil) }
+        await #expect(throws: ScannerError.self) { _ = try await pipes.read(maxLength: 64, timeout: .milliseconds(5)) }
         await expectThrows(.notConnected) { try await pipes.resetDevice() }
     }
 
@@ -100,6 +100,7 @@ private func expectThrows(_ expected: ScannerError, sourceLocation: SourceLocati
         #expect(DriverKitPipes(serverName: nil, timeout: .seconds(60)).timeoutMilliseconds == 60_000)
         #expect(DriverKitPipes(serverName: nil, timeout: .milliseconds(1500)).timeoutMilliseconds == 1500)
         #expect(DriverKitPipes(serverName: nil, timeout: .microseconds(10)).timeoutMilliseconds == 1)  // never 0 = wait for ever
+        #expect(DriverKitPipes.milliseconds(.seconds(5)) == 5000 && DriverKitPipes.milliseconds(.zero) == 1)  // per-call timeouts
     }
 }
 #endif

@@ -49,7 +49,9 @@ public struct ScanSettings: Hashable, Sendable {
     /// page runs to ``maximumLengthInches`` (36 in of backing below the print) and a stack stops after the first
     /// print. With it, each page is cut to the paper (an A4 print came back 8.3 x 11.75 in, an 80 mm receipt
     /// 3.1 in wide). The pages then have no backing around them, so don't crop them in software again
-    /// (``ScannedPage/hardwareCropped`` tells the pipeline).
+    /// (``ScannedPage/hardwareCropped`` tells the pipeline). At 600 dpi firmware 18.60 still stops at the paper's end
+    /// but does not cut the width: pages come back the full 8.5 in wide with backing either side, so only a page
+    /// narrower than ``acquisitionWidth`` counts as cut (``isCut(width:)``).
     public var hardwareCrop: Bool
     /// JPEG quality, 1–100.
     public var jpegQuality: Int
@@ -135,6 +137,19 @@ public struct ScanSettings: Hashable, Sendable {
     /// Scan width in pixels, clamped to the feeder's 2–8.5 in.
     public static func acquisitionWidth(widthInches: Double, resolution: Int) -> Int {
         Int(max(minimumWidthInches, min(feederWidthInches, widthInches)) * Double(resolution))
+    }
+
+    /// The scan width these settings request, in pixels.
+    public var acquisitionWidth: Int { Self.acquisitionWidth(widthInches: widthInches, resolution: resolution) }
+
+    /// Whether a page `width` pixels wide was cut to the paper by ``hardwareCrop``. A page as wide as the scan area
+    /// was not (firmware 18.60 at 600 dpi), and still has backing for software crop.
+    public func isCut(width: Int) -> Bool { hardwareCrop && width < acquisitionWidth }
+
+    /// Whether a saved page `width` pixels wide is the feeder's full 8.5 in at a supported resolution, so it was
+    /// not cut to the paper (for raw files, whose resolution isn't recorded). No 6x4 or smaller print is that wide.
+    public static func isFullFeederWidth(_ width: Int) -> Bool {
+        supportedResolutions.contains { Int(feederWidthInches * Double($0)) == width }
     }
 
     /// The `#ADF` flags: `DPLX`, `PEDT` (stop at the end of the paper), `SKEW`, `DFL1`/`DFL3`, and `CRP ` with

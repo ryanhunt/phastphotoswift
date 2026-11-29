@@ -296,24 +296,22 @@ func describe(_ page: SpooledPage) -> String {
                     }
                 }
             }
-            signal(SIGINT, SIG_IGN)
-            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-            interrupt.setEventHandler { task.cancel() }  // hard cancel: sends CAN, then FIN
-            interrupt.resume()
-            let result = await task.result
-            interrupt.cancel()
-            signal(SIGINT, SIG_DFL)  // a second Ctrl-C while the pipeline catches up quits at once
+            let result = await cancellingOnInterrupt(task)
             print("stopped")
             await finishProcessing()
             try result.get()
         } else {
-            let summary: ScanSummary
-            do {
-                summary = try await ScannerSession.withSession(transport: target.makeTransport()) { session in
+            let task = Task {
+                try await ScannerSession.withSession(transport: target.makeTransport()) { session in
                     try await session.scan(finalSettings) { try handle($0) }
                 }
-            } catch {
-                await finishProcessing()  // the sides scanned before the error are still processed
+            }
+            let summary: ScanSummary
+            switch await cancellingOnInterrupt(task) {
+            case .success(let result): summary = result
+            case .failure(let error):
+                await finishProcessing()  // the sides scanned before the error or Ctrl-C are still processed
+                if task.isCancelled { print("stopped"); return }
                 throw error
             }
             if !summary.blockSizeAccepted { print("note: the scanner rejected #BSZ; scanned with 64 KB blocks") }
@@ -357,6 +355,23 @@ func describe(_ page: SpooledPage) -> String {
     }
     if !arguments.isEmpty { print("ignored: \(arguments.joined(separator: " "))") }
 }
+
+/// Runs `task` until it ends, cancelling it on Ctrl-C: a hard cancel, so the session sends `CAN` and then `FIN`
+/// instead of the process dying mid-page. A kqueue signal source sees SIGINT even when it is ignored (as it is for a
+/// background job started by a script). A second Ctrl-C, while processing catches up, quits at once.
+func cancellingOnInterrupt<T: Sendable>(_ task: Task<T, any Error>) async -> Result<T, any Error> {
+    signal(SIGINT, SIG_IGN)
+    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    interrupt.setEventHandler { task.cancel() }
+    interrupt.resume()
+    let result = await task.result
+    interrupt.cancel()
+    signal(SIGINT, SIG_DFL)
+    return result
+}
+
+// one progress line at a time, also when piped to a file or `tee` (stdout is fully buffered then)
+setvbuf(stdout, nil, _IOLBF, 0)
 
 do {
     try await run()

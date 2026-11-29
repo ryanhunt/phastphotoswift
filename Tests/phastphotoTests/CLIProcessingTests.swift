@@ -192,6 +192,10 @@ private func names(in folder: URL) -> [String] {
         let item = RawScanFiles.Print(picture: url, back: nil)
         #expect(try RawScanFiles.pages(of: item, index: 0, mode: .fast).map(\.hardwareCropped) == [true])
         #expect(try RawScanFiles.pages(of: item, index: 0, mode: .fast, hardwareCropped: false).map(\.hardwareCropped) == [false])
+        // a raw the feeder's full 8.5 in wide (600 dpi on firmware 18.60) was not cut, so it gets software crop
+        let wide = out.appending(path: "20261127-101500_scan_002.jpg")
+        try RGBImage(width: 2550, height: 8) { _, _ in RGB(176, 172, 165) }.jpegData(quality: 0.5).write(to: wide)
+        #expect(try RawScanFiles.pages(of: .init(picture: wide, back: nil), index: 0, mode: .fast).map(\.hardwareCropped) == [false])
         let spooled = try RawSpool(directory: out, mode: .fast, stamp: "S")
             .write(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: Data("x".utf8), hardwareCropped: true))
         #expect(spooled.hardwareCropped)
