@@ -35,7 +35,7 @@ Requires iOS 16 / macOS 13 or later and Swift 6.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", from: "0.4.0"),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", from: "0.5.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "PhastPhotoScanner", package: "phastphotoswift")]),
