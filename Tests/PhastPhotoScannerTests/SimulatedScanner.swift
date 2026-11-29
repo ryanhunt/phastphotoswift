@@ -20,6 +20,8 @@ actor SimulatedScanner {
 
     var infoBody = Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])
     var statusBody = Data()
+    /// Fields in the `STAT` reply header, such as `#nrdBUSY`.
+    var statusHeaderFields = ""
     var acceptsBlockSize = true
     /// Replies to `IMG `, in order; `INVD` once they run out (unless ``feedsForever``).
     var imageReplies: [Reply] = []
@@ -67,7 +69,7 @@ actor SimulatedScanner {
         switch command {
         case "INFO": reply = Reply(fields: "", body: infoBody)
         case "CAPA": reply = Reply(fields: "", body: Data("#COLC024M008#FMTJPG ".utf8))
-        case "STAT": reply = Reply(fields: "", body: statusBody)
+        case "STAT": reply = Reply(fields: statusHeaderFields, body: statusBody)
         case "PARA":
             parameterBlocks.append(parameters)
             let hasBlockSize = parameters.range(of: Data("#BSZ".utf8)) != nil

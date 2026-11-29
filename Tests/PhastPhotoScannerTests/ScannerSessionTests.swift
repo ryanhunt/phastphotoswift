@@ -88,6 +88,23 @@ struct TestFailure: Error {}
             .relabelled(as: .b).hardwareCropped == hardwareCrop)
     }
 
+    /// A busy scanner (`#nrdBUSY` in the `STAT` header) isn't ready: `status()` says so and a scan doesn't start.
+    @Test func busyInTheStatusHeaderIsNotReady() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.statusHeaderFields = "#nrdBUSY" }
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
+            let status = try await session.status()
+            #expect(status.isBusy && !status.isReady)
+            await #expect {
+                try await session.scan(ScanSettings()) { _ in }
+            } throws: { error in
+                guard case ScannerError.notReady(let reported) = error else { return false }
+                return reported.isBusy
+            }
+        }
+        #expect(await !scanner.commands.contains("TRDT"))
+    }
+
     @Test func pagesStream() async throws {
         let scanner = SimulatedScanner()
         await scanner.configure { $0.imageReplies = Self.onePrintDuplex(fakeScanJPEG(), fakeScanJPEG()) }

@@ -5,6 +5,8 @@ extension ScannerStatus {
     /// match on the flattened error ("PE" also matches "OPEN"); this matches the `ADF` error words exactly.
     public var friendlyMessage: String {
         if isReady { return "Ready." }
+        if isBusy, errors.isEmpty { return "The scanner is busy (ejecting paper or finishing a job): try again in a moment." }
+        if errors.isEmpty, let reason = notReadyReason { return "The scanner isn't ready (\(reason))." }
         if isFeederEmpty { return "Feeder is empty: load photos face up." }
         if isPaperJammed { return "Paper jam: open the cover, remove the photo, close the cover." }
         let flat = errors.map { $0.map(\.description).joined(separator: " ") }.joined(separator: " ")
