@@ -5,8 +5,9 @@ the app ships this driver, the user turns it on in Settings, and `USBTransport` 
 
 > **Status: works on one iPad.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, the driver
 > loaded for the FF-680W, the test app (`TestHost`) found it, and `INFO`, `STATUS`, a single-sided scan and a
-> duplex scan (300 dpi) ran over USB (27 November 2026). Not yet tried: 600 dpi, a stack of prints, timeouts, a
-> reset, or unplugging mid-scan. See "Checked on an iPad" below.
+> duplex scan (300 dpi) ran over USB (27 November 2026); later a 600 dpi duplex stack at 6 MB/s and recovery after
+> the app was killed mid-scan, and unplugging mid-scan (29 November 2026). Not yet tried: timeouts. See "Checked
+> on an iPad" below.
 
 ## Where it works
 
