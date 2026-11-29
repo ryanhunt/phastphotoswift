@@ -19,13 +19,31 @@ public struct ScannerInfo: Hashable, Sendable {
 
 /// The scanner's `STAT` reply.
 public struct ScannerStatus: Hashable, Sendable, CustomStringConvertible {
+    /// The `STAT` body's fields (`#ERR`).
     public let fields: ESCI2Fields
-    public init(fields: ESCI2Fields) { self.fields = fields }
+    /// The reply header's fields, where the scanner puts `#nrd` (not ready).
+    public let headerFields: ESCI2Fields
+    public init(fields: ESCI2Fields, headerFields: ESCI2Fields = ESCI2Fields()) {
+        self.fields = fields
+        self.headerFields = headerFields
+    }
 
     /// Every `#ERR` entry, such as `[ADF , PE  ]`.
     public var errors: [[ESCI2Value]] { fields["ERR"] }
-    /// No `#ERR`: photos are loaded and the scanner can start.
-    public var isReady: Bool { errors.isEmpty }
+    /// The `#nrd` reason when the scanner says it isn't ready, such as `BUSY` (seen on the FF-680W while it
+    /// ejected the sheets left in the paper path by an interrupted scan, with no `#ERR`).
+    public var notReadyReason: String? {
+        guard let values = headerFields.first("nrd") ?? fields.first("nrd") else { return nil }
+        let words = values.map { value -> String in
+            if case .word(let word) = value { return word.trimmingCharacters(in: .whitespaces) }
+            return value.description
+        }
+        return words.isEmpty ? "" : words.joined(separator: " ")
+    }
+    /// `#nrdBUSY`: still working (ejecting paper or finishing a job); asking again shortly helps.
+    public var isBusy: Bool { notReadyReason == "BUSY" }
+    /// No `#ERR` and no `#nrd`: photos are loaded and the scanner can start.
+    public var isReady: Bool { errors.isEmpty && notReadyReason == nil }
     /// `#ERRADF PE  `: nothing in the feeder.
     public var isFeederEmpty: Bool { errors.contains([.word("ADF "), .word("PE  ")]) }
     /// `#ERRADF PJ  `: paper jam.
@@ -33,8 +51,10 @@ public struct ScannerStatus: Hashable, Sendable, CustomStringConvertible {
 
     public var description: String {
         if isReady { return "ready" }
+        if isBusy, errors.isEmpty { return "busy" }
         if isFeederEmpty { return "feeder empty" }
         if isPaperJammed { return "paper jam" }
+        if errors.isEmpty, let reason = notReadyReason { return "not ready " + reason }
         return "error " + fields.description
     }
 }

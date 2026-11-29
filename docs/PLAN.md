@@ -217,7 +217,12 @@ and USB, so one app runs the whole pipeline over either). *Run 29 Nov 2026* on t
 over USB and over Wi-Fi from the one app, with hardware crop on by default. Built and signed with `xcodebuild
 -allowProvisioningUpdates` (no Xcode GUI needed), reusing the USB test host's App IDs. "No scanner driver running"
 at first was the iPad's case stopping the cable seating: the driver only runs while a scanner is attached, so the
-message now points at the cable. Still to do: 600 dpi, a stack, timeouts, reset, unplugging mid-scan.
+message now points at the cable. *Later on 29 Nov 2026,* with 0.5.1: the app killed mid-scan (SIGKILL through
+`devicectl device process signal`, during print 4) and reopened four minutes later recovered on its first USB
+connection in 3.3 s (`IMG ` probe, page finished, `CAN `, `FIN `), with no jam: the scanner ejected the sheets already in the paper path and left the rest of the stack in the feeder.
+The 30 s jam seen on the Mac didn't happen. Replacing another app's dext under the same bundle ID needed a higher
+`CFBundleVersion` (the driver is now 12). Also seen: `INFO` and `STAT` carried `#nrdBUSY` in the reply header while the scanner
+ejected those sheets; the status parser read only the body and said Ready (fixed: `ScannerStatus.isBusy`). Still to do: 600 dpi, timeouts, unplugging mid-scan.
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.

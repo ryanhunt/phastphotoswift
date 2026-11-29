@@ -161,6 +161,10 @@ public actor ScannerSession {
         }
     }
 
+    private static func status(from reply: (header: ESCI2ReplyHeader, body: Data)) -> ScannerStatus {
+        ScannerStatus(fields: ESCI2Fields(parsing: reply.body), headerFields: reply.header.fields)
+    }
+
     private func query(_ command: ESCI2Command) async throws -> ESCI2Fields {
         guard !isScanning else { throw ScannerError.sessionBusy }
         return ESCI2Fields(parsing: try await exchange(command, allowDuringScan: false).body)
@@ -173,7 +177,11 @@ public actor ScannerSession {
     }
 
     public func capabilities() async throws -> ESCI2Fields { try await query(.capabilities) }
-    public func status() async throws -> ScannerStatus { ScannerStatus(fields: try await query(.status)) }
+    /// The scanner's `STAT`, with the reply header's `#nrd` (not ready) as well as the body's `#ERR`.
+    public func status() async throws -> ScannerStatus {
+        guard !isScanning else { throw ScannerError.sessionBusy }
+        return Self.status(from: try await exchange(.status, allowDuringScan: false))
+    }
 
     // MARK: - Scanning
 
@@ -196,7 +204,7 @@ public actor ScannerSession {
         defer { endScan() }
 
         try checkAbort()
-        let status = ScannerStatus(fields: ESCI2Fields(parsing: try await exchange(.status).body))
+        let status = Self.status(from: try await exchange(.status))
         guard status.isReady else { throw ScannerError.notReady(status) }
 
         var reply = try await exchange(.parameters, parameters: settings.parameterBlock(includingBlockSize: true))

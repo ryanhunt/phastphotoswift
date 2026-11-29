@@ -190,7 +190,11 @@ then the body).
   for about half a minute, the print in flight jams; after that only switching the scanner off and on frees USB,
   while Wi-Fi keeps working. What frees it: read what it holds whole (a short read overruns, loses the reply and
   stalls the pipe), poll `IMG ` until the page ends (`#pen`) and a reply carries no `#typ`, then `CAN ` and
-  `FIN `; the rest of the stack is fed out and the next `1C 58` gets `06`. To tell a fresh scanner from one
+  `FIN `; the scan stops with no jam (the scanner ejects the sheets already in the paper path and leaves the rest
+  in the feeder) and the next `1C 58` gets `06`.
+- **`#nrd` (not ready) comes in the reply header**, not the body: `STATx0000000#nrdBUSY` with an empty body while
+  the scanner ejected sheets after such a recovery (iPad, 29 Nov 2026). With no `#ERR` the status still isn't
+  ready; `ScannerStatus` reads both. To tell a fresh scanner from one
   mid-scan without breaking that rule, send `IMG ` before `1C 58`: outside command mode it gets a one-byte NAK
   (`15`), in command mode without a scan `INVD`. `USBTransport` does this on every open (about 0.7 s).
 - **Unplugging mid-scan** aborts the transfer (`kIOReturnAborted`, "Unable to send IO.") and resets the scanner's

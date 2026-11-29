@@ -65,6 +65,10 @@ import Testing
         #expect(status("#ERRADF PE  ").friendlyMessage == "Feeder is empty: load photos face up.")
         #expect(status("#ERRADF PJ  ").friendlyMessage.hasPrefix("Paper jam"))
         #expect(status("#ERRCOVROPEN").friendlyMessage.hasPrefix("Scanner reports:"))
+        let busy = ScannerStatus(fields: ESCI2Fields(), headerFields: ESCI2Fields(parsing: Data("#nrdBUSY".utf8)))
+        #expect(busy.friendlyMessage.hasPrefix("The scanner is busy"))
+        let other = ScannerStatus(fields: ESCI2Fields(), headerFields: ESCI2Fields(parsing: Data("#nrdRSVD".utf8)))
+        #expect(other.friendlyMessage == "The scanner isn't ready (RSVD).")
     }
 
     @Test func serialNumberIsRedactedByDefault() {

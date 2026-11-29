@@ -52,6 +52,21 @@ import Testing
         #expect(ScannerStatus(fields: ESCI2Fields()).isReady)
     }
 
+    /// `#nrd` comes in the reply header (`STATx0000000#nrdBUSY`, empty body): the scanner isn't ready though
+    /// there is no `#ERR`. Seen on the FF-680W while it ejected sheets after an interrupted scan.
+    @Test func notReadyInTheHeader() {
+        func status(header: String, body: String = "") -> ScannerStatus {
+            ScannerStatus(fields: ESCI2Fields(parsing: Data(body.utf8)), headerFields: ESCI2Fields(parsing: Data(header.utf8)))
+        }
+        let busy = status(header: "#nrdBUSY")
+        #expect(!busy.isReady && busy.isBusy && busy.notReadyReason == "BUSY" && busy.description == "busy")
+        let other = status(header: "#nrdRSVD")
+        #expect(!other.isReady && !other.isBusy && other.description == "not ready RSVD")
+        let both = status(header: "#nrdBUSY", body: "#ERRADF PJ  ")
+        #expect(both.isPaperJammed && both.description == "paper jam")  // an error says more than busy
+        #expect(status(header: "").isReady && status(header: "").notReadyReason == nil)
+    }
+
     @Test func truncatedInputDoesNotCrash() {
         for text in ["#", "#AD", "#ADFd1", "#ADFh00F", "#ADFi-", "#ADFx12"] {
             _ = ESCI2.parseTokens(Data(text.utf8))
