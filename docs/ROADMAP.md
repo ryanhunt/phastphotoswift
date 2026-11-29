@@ -38,7 +38,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Subnet probe, transport choice, watch | 7.1, 7.3, 7.4 | Done (`SubnetProbe`, `ScannerConnection`, `ScannerWatch`) |
 | Scanner health over SNMP | PLAN 11.1–11.3 | Done (`SNMP`, `ScannerHealth`, `ScannerHealthReader`, CLI `health`); read on a real FF-680W; counters and timers labelled at the scanner (11.4) |
 | USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans, 600 dpi, a 27-sheet stack, Ctrl-C, recovery after a session killed mid-page, and unplugging mid-scan |
-| USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi, timeouts and unplugging not yet tried **[HW]** |
+| USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi duplex (6 MB/s); unplugging mid-scan (fails at once, no jam, next scan fine); transfer timeouts honoured; a USB reset not yet tried **[HW]** |
 | FastFoto import | 8.1 | Done (`FastFotoImport`) |
 | Per-print pipeline | 9.1 | Done (`PrintPipeline` in `PhastPhotoPipeline`); tested with synthetic prints and injected Vision results |
 | CLI processing | 9.2 | Done: `scan --process` and `process` run `PrintPipeline` on live and saved raw scans |
@@ -333,8 +333,8 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
   `TestHost` app found it, and `INFO`, `STATUS`, single-sided and duplex 300 dpi scans worked over USB, at
   5.5–6.6 MB/s (Wi-Fi: 1.0–1.2 MB/s).
   Two driver bugs found on the device are fixed: buffer mappings the driver needs to write to are read-only, so
-  the write buffer is now `InOut`, and reads go straight into the app's buffer. Not yet tried: 600 dpi, a stack
-  of prints, timeouts, reset, unplugging. The driver's README has the details. Distribution needs Apple's DriverKit grant
+  the write buffer is now `InOut`, and reads go straight into the app's buffer. Later: a 600 dpi duplex
+  stack and recovery after a killed app (PLAN 10.6). Later still: unplugging mid-scan and timeouts. The driver's README has the details. Distribution needs Apple's DriverKit grant
   for Epson's vendor ID.
 - *Not USB:* the 36 in pages were the paper-end setting (1.1), fixed by hardware crop.
 

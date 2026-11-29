@@ -6,7 +6,7 @@
 > 0.5.0 (29 November 2026) has USB from a Mac (10.5: info and scans) and the harness's USB build, run over USB and
 > Wi-Fi on an M1 iPad Pro (10.6). 0.5.1 and 0.5.2 finished the Mac USB checks (10.5) and recovery on the iPad;
 > the iPhone ran over Wi-Fi on 29 November 2026 (10.7). Next: the rest of row 4's visit (10.1, 12.1 captures),
-> then 600 dpi, timeouts and unplugging over USB on the iPad (10.6).
+> and a reset over USB on the iPad (10.6; 600 dpi, unplugging and timeouts done).
 
 What is left to build and check, in packets sized for one engineer, in the style of [ROADMAP.md](ROADMAP.md).
 Packet numbers below 10 are ROADMAP's; this plan starts at 10 and does not repeat what ROADMAP already says.
@@ -223,7 +223,20 @@ message now points at the cable. *Later on 29 Nov 2026,* with 0.5.1: the app kil
 connection in 3.3 s (`IMG ` probe, page finished, `CAN `, `FIN `), with no jam: the scanner ejected the sheets already in the paper path and left the rest of the stack in the feeder.
 The 30 s jam seen on the Mac didn't happen. Replacing another app's dext under the same bundle ID needed a higher
 `CFBundleVersion` (the driver is now 12). Also seen: `INFO` and `STAT` carried `#nrdBUSY` in the reply header while the scanner
-ejected those sheets; the status parser read only the body and said Ready (fixed: `ScannerStatus.isBusy`). Still to do: 600 dpi, timeouts, unplugging mid-scan.
+ejected those sheets; the status parser read only the body and said Ready (fixed: `ScannerStatus.isBusy`). *600 dpi,
+29 Nov 2026:* four numbered paper pieces, duplex, in 61.7 s with processing: 6.1-6.6 MB/s per side (0.7 s to move a
+4.3 MB side, in about 178 reads of up to 113 KiB), pages at full feeder width cropped in software, 0.8-1.1 s and at
+most 288 MB peak to process a print. About 15 s a print, as over Wi-Fi from an iPhone and over USB from a Mac: the
+scanner takes 5.7 s from side A to side B and 7.9 s to the next print. Before it, another project's dext (version 20)
+had replaced ours under the shared bundle IDs; the harness with the driver at 21 installed over it, but the
+scanner wasn't seen (not after replugging, with the Settings switch on) until the iPad was restarted. *Unplugging,
+29 Nov 2026:* the cable pulled during a 300 dpi duplex stack, after two prints: the scan failed at once (no hang)
+with `kIOReturnNotReady` (`0xE00002D8`), which the app showed as a raw driver error (now "The scanner was
+unplugged, or its USB driver stopped."). The scanner fed out the sheet in progress and stopped, with no jam and no
+power cycle; after replugging, the next scan opened normally and scanned three prints in 5.4 s. *Timeouts:* an
+earlier traced run (`PHASTPHOTO_USB_TRACE`) shows every open's 300 ms drain read on an idle scanner timing out
+after 0.30-0.34 s and read as `timedOut`, so the driver honours per-call timeouts with a status the app knows.
+Not tried: a reset, a 60 s blocking transfer.
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.

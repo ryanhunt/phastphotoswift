@@ -12,8 +12,10 @@ This is a library, not an app: it has no UI. Apps add it as a Swift package and 
 > and duplex scans over Wi-Fi from a Mac and over USB from an M1 iPad Pro, each print cut to its paper by the
 > scanner (A4, receipts, 6×4 prints), and a first run of the processing on four 6×4 prints: blank backs skipped, a
 > handwritten word read from a back, upside-down and sideways prints turned; and the scanner's health report over
-> SNMP (firmware, roller kit wear, lifetime counts, jams, double feeds, timers, clock, network details). Not yet tried: 600 dpi, large stacks,
-> an iPhone, USB from a Mac, and duplicate detection or enhancement judged on real scans. Everything is also tested
+> SNMP (firmware, roller kit wear, lifetime counts, jams, double feeds, timers, clock, network details). Since then:
+> USB from a Mac (600 dpi, a 27-sheet stack, cancel, recovery after a killed session, unplugging), USB from an iPad
+> (600 dpi, recovery after a killed app, unplugging) and an iPhone over Wi-Fi at 300 and 600 dpi. Not yet tried:
+> duplicate detection or enhancement judged on real scans. Everything is also tested
 > against a simulated scanner, a loopback server and synthetic images. The supported scanner is the **FastFoto
 > FF-680W**, the model the protocol was established on. See [docs/ROADMAP.md](docs/ROADMAP.md) for what is
 > verified and [docs/PLAN.md](docs/PLAN.md) for what comes next.
