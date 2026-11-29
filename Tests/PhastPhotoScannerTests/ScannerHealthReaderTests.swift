@@ -65,16 +65,7 @@ private actor EndlessAgent: SNMPExchanging {
 
     // MARK: the UDP client against a loopback agent
 
-    /// On GitHub's iOS simulators the loopback agent sometimes hears nothing at all (`SO_NECP_LISTENUUID failed` in
-    /// the log), failing these tests on PRs 14, 16 and 17 whatever the timeouts. The macOS job runs them.
-    static let udpLoopback = ConditionTrait.disabled(if: onSimulator, "loopback UDP is unreliable on CI simulators")
-    #if targetEnvironment(simulator)
-    static let onSimulator = true
-    #else
-    static let onSimulator = false
-    #endif
-
-    @Test(udpLoopback) func clientTalksToALoopbackAgent() async throws {
+    @Test(.loopbackSockets) func clientTalksToALoopbackAgent() async throws {
         let agent = try UDPAgent(table: SampleWalk.bindings)
         let port = try await agent.start()
         defer { agent.stop() }
@@ -84,7 +75,7 @@ private actor EndlessAgent: SNMPExchanging {
         #expect(health.network?.macAddress == "02:00:00:00:00:01")
     }
 
-    @Test(udpLoopback) func aLostDatagramIsRetried() async throws {
+    @Test(.loopbackSockets) func aLostDatagramIsRetried() async throws {
         let agent = try UDPAgent(table: SampleWalk.bindings, dropFirst: 1)
         let port = try await agent.start()
         defer { agent.stop() }
@@ -97,7 +88,7 @@ private actor EndlessAgent: SNMPExchanging {
     }
 
     /// The answer to the first send arrives after its timeout: the retry (same request ID) takes it.
-    @Test(udpLoopback) func aLateAnswerCountsForTheRetry() async throws {
+    @Test(.loopbackSockets) func aLateAnswerCountsForTheRetry() async throws {
         // the agent answers the first send only when the retry arrives, and never answers the retry itself:
         // the client must accept the first send's answer (no timing involved)
         let agent = try UDPAgent(table: SampleWalk.bindings, answerFirstOnRetry: true)
@@ -110,7 +101,7 @@ private actor EndlessAgent: SNMPExchanging {
     }
 
     /// Silence, and replies with another request ID or community, all end as a timeout.
-    @Test(udpLoopback, arguments: [UDPAgent.Mode.silent, .wrongID, .wrongCommunity])
+    @Test(.loopbackSockets, arguments: [UDPAgent.Mode.silent, .wrongID, .wrongCommunity])
     func noMatchingReplyTimesOut(mode: UDPAgent.Mode) async throws {
         let agent = try UDPAgent(table: SampleWalk.bindings, mode: mode)
         let port = try await agent.start()

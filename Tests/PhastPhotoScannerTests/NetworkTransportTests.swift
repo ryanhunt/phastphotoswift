@@ -75,7 +75,7 @@ final class ISTestServer: Sendable {
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) struct NetworkTransportTests {
+@Suite(.timeLimit(.minutes(1)), .loopbackSockets) struct NetworkTransportTests {
     @Test func sessionOverLoopback() async throws {
         let scanner = SimulatedScanner()
         await scanner.configure {

@@ -68,5 +68,7 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
 - Swift 6 language mode, strict concurrency, no warnings. No third-party dependencies.
 - Tests use Swift Testing. Add a check for any new parser, threshold or image heuristic, and break the code
   once to see the test fail.
+- Tests that open loopback sockets (`ISTestServer`, `UDPAgent`) take the `.loopbackSockets` trait: they run on
+  macOS only, since loopback networking on GitHub's iOS simulators fails at random. Avoid wall-clock assertions.
 - Session-level logic lives in `ScannerSession`, transport-specific framing in the transport. A USB transport
   must send each chunk passed to `transfer` as its own bulk transfer.

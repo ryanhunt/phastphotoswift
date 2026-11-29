@@ -94,7 +94,7 @@ private let patient = (connect: Duration.seconds(10), read: Duration.seconds(10)
 
     // MARK: probing over loopback
 
-    @Test func acceptsAScannerHello() async throws {
+    @Test(.loopbackSockets) func acceptsAScannerHello() async throws {
         let server = try ISTestServer(scanner: SimulatedScanner())
         let port = try await server.start()
         defer { server.stop() }
@@ -104,7 +104,7 @@ private let patient = (connect: Duration.seconds(10), read: Duration.seconds(10)
         #expect(server.packetTypes.isEmpty)
     }
 
-    @Test func rejectsClosedPortGarbageAndSilence() async throws {
+    @Test(.loopbackSockets) func rejectsClosedPortGarbageAndSilence() async throws {
         let garbage = try GreetingServer(greeting: Data("HTTP/1.1 400 Bad Request\r\n".utf8))
         let garbagePort = try await garbage.start()
         let silent = try GreetingServer(greeting: Data())
@@ -120,7 +120,7 @@ private let patient = (connect: Duration.seconds(10), read: Duration.seconds(10)
         #expect(await SubnetProbe.isEpsonScanner(ProbeCandidate(host: "not an address")) == false)
     }
 
-    @Test func scanReturnsTheFirstScannerInListOrder() async throws {
+    @Test(.loopbackSockets) func scanReturnsTheFirstScannerInListOrder() async throws {
         let first = try ISTestServer(scanner: SimulatedScanner())
         let second = try ISTestServer(scanner: SimulatedScanner())
         let garbage = try GreetingServer(greeting: Data("SSH-2.0-test\r\n".utf8))
@@ -138,7 +138,7 @@ private let patient = (connect: Duration.seconds(10), read: Duration.seconds(10)
         #expect(reversed == list[3])
     }
 
-    @Test func scanFindsNothingAmongMisses() async throws {
+    @Test(.loopbackSockets) func scanFindsNothingAmongMisses() async throws {
         let garbage = try GreetingServer(greeting: Data("nope".utf8))
         let garbagePort = try await garbage.start()
         let closed = try await closedPort()
