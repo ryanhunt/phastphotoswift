@@ -6,7 +6,7 @@
 > 0.5.0 (29 November 2026) has USB from a Mac (10.5: info and scans) and the harness's USB build, run over USB and
 > Wi-Fi on an M1 iPad Pro (10.6). 0.5.1 and 0.5.2 finished the Mac USB checks (10.5) and recovery on the iPad;
 > the iPhone ran over Wi-Fi on 29 November 2026 (10.7). Next: the rest of row 4's visit (10.1, 12.1 captures),
-> then timeouts over USB on the iPad (10.6; 600 dpi and unplugging done).
+> and a reset over USB on the iPad (10.6; 600 dpi, unplugging and timeouts done).
 
 What is left to build and check, in packets sized for one engineer, in the style of [ROADMAP.md](ROADMAP.md).
 Packet numbers below 10 are ROADMAP's; this plan starts at 10 and does not repeat what ROADMAP already says.
@@ -233,8 +233,10 @@ scanner wasn't seen (not after replugging, with the Settings switch on) until th
 29 Nov 2026:* the cable pulled during a 300 dpi duplex stack, after two prints: the scan failed at once (no hang)
 with `kIOReturnNotReady` (`0xE00002D8`), which the app showed as a raw driver error (now "The scanner was
 unplugged, or its USB driver stopped."). The scanner fed out the sheet in progress and stopped, with no jam and no
-power cycle; after replugging, the next scan opened normally and scanned three prints in 5.4 s. Still to do:
-timeouts.
+power cycle; after replugging, the next scan opened normally and scanned three prints in 5.4 s. *Timeouts:* an
+earlier traced run (`PHASTPHOTO_USB_TRACE`) shows every open's 300 ms drain read on an idle scanner timing out
+after 0.30-0.34 s and read as `timedOut`, so the driver honours per-call timeouts with a status the app knows.
+Not tried: a reset, a 60 s blocking transfer.
 
 **10.7 First run on an iPhone [Device][HW].** Harness app over Wi-Fi: permission prompt, refusal, time and peak
 memory per print at 300 and 600 dpi.

@@ -6,8 +6,8 @@ the app ships this driver, the user turns it on in Settings, and `USBTransport` 
 > **Status: works on one iPad.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, the driver
 > loaded for the FF-680W, the test app (`TestHost`) found it, and `INFO`, `STATUS`, a single-sided scan and a
 > duplex scan (300 dpi) ran over USB (27 November 2026); later a 600 dpi duplex stack at 6 MB/s and recovery after
-> the app was killed mid-scan, and unplugging mid-scan (29 November 2026). Not yet tried: timeouts. See "Checked
-> on an iPad" below.
+> the app was killed mid-scan, unplugging mid-scan and transfer timeouts (29 November 2026). See "Checked on an
+> iPad" below.
 
 ## Where it works
 
@@ -105,9 +105,12 @@ iPad Pro 12.9-inch (5th generation, M1), iPadOS 27.2.1, development-signed, scan
 - **Crash reports.** `PhastPhotoUSBDriver-<date>.ips` in
   `xcrun devicectl device info files --domain-type systemCrashLogs`.
 
-**Not yet tried:** 600 dpi scans, a stack of prints, which status a transfer timeout returns
-(`kIOReturnTimeout` and `kIOUSBTransactionTimeout` are both treated as one), a USB reset (the app should
-reconnect within 10 s), unplugging mid-scan, and whether a 60 s blocking transfer upsets DriverKit.
+**Later (29 November 2026):** a 600 dpi duplex stack at 6.1-6.6 MB/s; transfer timeouts honoured (each open's
+300 ms drain read on an idle scanner timed out after 0.30-0.34 s and the app read it as a timeout); unplugging
+mid-scan fails the scan at once with `kIOReturnNotReady`, now read as "unplugged", with no jam.
+
+**Not yet tried:** a USB reset (the app should reconnect within 10 s), and whether a 60 s blocking transfer upsets
+DriverKit.
 
 **36 in pages (fixed, not USB):** these scans came back 36 inches long (2550 × 10800 px, the `#ACQ` maximum),
 one print followed by backing, over USB and Wi-Fi alike, and with ffscan's own code. On this firmware

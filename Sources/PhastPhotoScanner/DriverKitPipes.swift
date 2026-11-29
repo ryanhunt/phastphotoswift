@@ -9,9 +9,9 @@ import Foundation
 /// IOKit calls block, so they run on a serial queue, off the cooperative pool. Builds on macOS too, so the
 /// error mapping and "no driver" path are tested there; ``USBTransport`` uses it on iOS only.
 ///
-/// **Unverified on hardware:** which status a transfer timeout returns (both IOKit's and USB's timeout codes
-/// are treated as ``ScannerError/timedOut``), how long the driver takes to come back after a reset, and how the
-/// driver's service is found (by its `IOUserClass`, see `PhastPhotoUSBProtocol.h`).
+/// A transfer timeout comes back as ``ScannerError/timedOut`` (on an iPad Pro M1, every 300 ms drain read on an
+/// idle scanner timed out after 0.30-0.34 s); IOKit's and USB's timeout codes are both mapped, and which one the
+/// driver returns wasn't logged. **Unverified on hardware:** how long the driver takes to come back after a reset.
 final class DriverKitPipes: USBPipes, @unchecked Sendable {
     private let queue = DispatchQueue(label: "PhastPhotoScanner.DriverKitUSB")
     private let serverName: String?
