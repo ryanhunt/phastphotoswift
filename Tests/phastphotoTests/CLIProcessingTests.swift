@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import phastphoto
 import PhastPhotoImaging
@@ -127,6 +128,45 @@ private func names(in folder: URL) -> [String] {
         #expect(try PhotoMetadata.read(from: picture).album == "Test")
         #expect(log.lines.contains { $0.hasPrefix("print 1: back skipped: blank back") })
         #expect(log.lines.contains { $0.hasPrefix("print 2:") && $0.contains("duplicate of S_scan_001.jpg") })
+    }
+
+    /// `--metadata`: a raw stamped by `scan --metadata` keeps its scanner and scan time through the pipeline
+    /// (crop, rotation, enhanced copy); the saved size and side are brought up to date. Without it nothing is added.
+    @Test(arguments: [true, false])
+    func provenanceFollowsTheRawScan(metadata: Bool) async throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let scannedAt = Date(timeIntervalSince1970: 1_795_994_100)
+        let raw = ScanProvenance(make: "Epson", model: "FF-680W", firmwareVersion: "18.60", scannedAt: scannedAt,
+                                 resolution: 300, colorMode: "color", side: "picture", software: "phastphoto")
+        let folder = PrintFolder(directory: out, mode: .fast,
+                                 settings: PrintPipelineSettings(duplicates: .off, enhancement: EnhancementOptions()),
+                                 analyzer: FakeAnalyzer(), stamp: "S",
+                                 provenance: metadata ? ScanProvenance(colorMode: "color", software: "phastphoto") : nil,
+                                 warmUp: false)
+        await folder.add(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: try raw.write(to: try Scans.picture())))
+        _ = await folder.finish()
+
+        for url in [out.appending(path: "S_scan_001.jpg"), out.appending(path: "Enhanced/S_scan_001.jpg")] {
+            let saved = try Data(contentsOf: url)
+            let source = try #require(CGImageSourceCreateWithData(saved as CFData, nil))
+            let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+            let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+            let comment = exif[kCGImagePropertyExifUserComment] as? String
+            let read = ScanProvenance.read(from: saved)
+            #expect(read?.model == "FF-680W")  // carried by the pipeline either way
+            #expect(read?.scannedAt == scannedAt)
+            if metadata {
+                #expect(read?.firmwareVersion == "18.60")
+                let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+                let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+                #expect(width < 360)  // cropped
+                #expect((exif[kCGImagePropertyExifPixelXDimension] as? NSNumber)?.intValue == width)
+                #expect(comment?.contains("color, picture side, \(width) x \(height) px") == true)
+            } else {
+                #expect(comment?.contains("360 x 240 px") == true)  // the raw's line, untouched
+            }
+        }
     }
 
     /// A print that can't be processed is reported and counted; the next one still is processed. Nothing is

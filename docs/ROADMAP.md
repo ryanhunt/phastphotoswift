@@ -30,6 +30,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Back text, back policy, print assembly | 3.1, 3.3, 3.4 | Done (`BackText`, `BackPolicy`, `PrintAssembler`) |
 | Back OCR | 3.2, 3.5 | Code done (`BackReader`, `PenInk`); one real handwritten back read (28 Nov 2026), more needed **[Device]** |
 | Orientation tag, metadata | 4.1, 4.4 | Done (`PhotoOrientation`, `PhotoMetadata`, lossless) |
+| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`) |
 | Face roll, scene fallback | 4.2, 4.3 | Code done (`AutoRotation`); four real prints (28 Nov 2026), more needed **[Device]** |
 | Duplicates | 5.1, 5.2 | Done (`Duplicates`, `DuplicateIndex`) |
 | Threshold on real rescans | 5.3 | Open **[HW]** |
@@ -265,6 +266,16 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
   → `YYYY:MM:DD 00:00:00`); the back-text merge (`:470-474`).
 - Tests: write then read; list de-duplication; GPS read (`test_ffscan.py:225-234`); compare tags with
   `exiftool` once by hand.
+
+**4.5 Scan provenance** (`PhastPhotoImaging/ScanProvenance.swift`, `ScanProvenancePDF.swift`; not in ffscan).
+- Opt-in. Images: TIFF `Make`, `Model`, `Software`, `DateTime`, resolution; EXIF `DateTimeDigitized`,
+  `OffsetTime(Digitized)`, `PixelX/YDimension`, `UserComment` (one readable line), `BodySerialNumber` only when
+  set; XMP `xmp:CreatorTool`, `xmp:CreateDate`, `aux:Firmware`. Never `DateTimeOriginal` (the photo's own date).
+  Metadata copy through ImageIO, no re-encode; JPEG and PNG tested.
+- PDF: document info `Subject` (the summary), `Creator` (scanner), `Producer` (software), `Keywords`,
+  `CreationDate`/`ModDate`, via PDFKit or `kCGPDFContext*` keys. No serial. The package itself makes no PDFs.
+- CLI: `scan --metadata [--metadata-serial]` stamps raws in the scan loop (model and firmware from `INFO`);
+  `PrintFolder` re-stamps saved copies with their own size and side, keeping what the raw carried.
 
 ## Phase 5: duplicates (`PhastPhotoImaging/Duplicates.swift`)
 

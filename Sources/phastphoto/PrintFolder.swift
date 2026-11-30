@@ -14,6 +14,9 @@ import PhastPhotoVision
 ///     OUT/Enhanced/<stamp>_scan_001.jpg enhanced copy (--enhance)
 ///     OUT/.phastphoto-duplicates.json   hash cache for the duplicate check
 ///
+/// With a `provenance` (`--metadata`), every saved JPEG carries it (``ScanProvenance``): what the raw scan
+/// already has (from `scan --metadata`) is read back and kept, with the saved size and side brought up to date.
+///
 /// Pictures already in `OUT` (not its subfolders, not backs) are the duplicate candidates, so prints saved
 /// earlier in the same run count. Processing errors are reported per print and never stop the run: the raw
 /// scans are still on disk to process again with `phastphoto process`.
@@ -30,6 +33,7 @@ actor PrintFolder {
     let directory: URL
     let mode: SideMode
     let stamp: String
+    let provenance: ScanProvenance?
     private let pipeline: PrintPipeline
     private let duplicateIndex: DuplicateIndex
     private let log: @Sendable (String) -> Void
@@ -45,8 +49,10 @@ actor PrintFolder {
     ///   - warmUp: run ``VisionWarmUp`` before the first print (the first Vision call at a new app path can take
     ///     about a minute on Apple silicon). Off in tests, which inject an analyzer.
     init(directory: URL, mode: SideMode, settings: PrintPipelineSettings, analyzer: any PrintAnalyzer = VisionAnalyzer(),
-         stamp: String, warmUp: Bool = true, log: @escaping @Sendable (String) -> Void = { print($0) }) {
+         stamp: String, provenance: ScanProvenance? = nil, warmUp: Bool = true,
+         log: @escaping @Sendable (String) -> Void = { print($0) }) {
         self.directory = directory
+        self.provenance = provenance
         self.mode = mode
         self.stamp = stamp
         self.warmUp = warmUp
@@ -127,11 +133,11 @@ actor PrintFolder {
             return "\(what) skipped: \(reason.message)"
         case .saved(let side):
             let name = RawSpool.pageName(prefix: "\(stamp)_scan", number: number, side: side.side)
-            let url = try write(side.jpeg, to: directory, name: name)
+            let url = try write(stamped(side.jpeg, side: side.side), to: directory, name: name)
             var text = "\(what) \(url.lastPathComponent)"
             if side.side == .a { totals.backsSaved += 1 } else { totals.picturesSaved += 1 }
             if let enhanced = side.enhanced {
-                let copy = try write(enhanced, to: directory.appending(path: Self.enhancedFolder), name: name)
+                let copy = try write(stamped(enhanced, side: side.side), to: directory.appending(path: Self.enhancedFolder), name: name)
                 text += " + \(Self.enhancedFolder)/\(copy.lastPathComponent)"
                 if !side.enhancementSteps.isEmpty { text += " (\(side.enhancementSteps.joined(separator: ", ")))" }
             }
@@ -143,6 +149,24 @@ actor PrintFolder {
                 text += ", duplicate of \(duplicate.lastPathComponent)"
             }
             return text
+        }
+    }
+
+    /// `jpeg` with ``provenance`` written in: the file's own provenance (the raw scan's) first, this folder's for
+    /// what it lacks, the software always this folder's. A file that can't be stamped is saved as it is.
+    private func stamped(_ jpeg: Data, side: ScanSide) -> Data {
+        guard let provenance else { return jpeg }
+        var merged = ScanProvenance.read(from: jpeg) ?? provenance
+        merged.make = merged.make ?? provenance.make
+        merged.model = merged.model ?? provenance.model
+        merged.firmwareVersion = merged.firmwareVersion ?? provenance.firmwareVersion
+        merged.resolution = merged.resolution ?? provenance.resolution
+        merged.colorMode = provenance.colorMode
+        merged.software = provenance.software ?? merged.software
+        merged.side = side == .b ? "picture" : "back"
+        do { return try merged.write(to: jpeg) } catch {
+            log("note: couldn't write the scan metadata: \(describe(error))")
+            return jpeg
         }
     }
 

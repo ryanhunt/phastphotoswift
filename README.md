@@ -26,7 +26,7 @@ This is a library, not an app: it has no UI. Apps add it as a Swift package and 
 |---|---|
 | `PhastPhotoProtocol` | Wire formats only, no I/O: "IS" packets, ESC/I-2 tokens and commands, `ScanSettings` → `PARA` block, `INFO`/`STAT` parsing, the JPEG height fix, SNMP v1 messages and `ScannerHealth`. |
 | `PhastPhotoScanner` | The client: discovery (`ScannerDiscovery` over Bonjour, `SubnetProbe` fallback), transports (`NetworkTransport` for Wi-Fi, `USBTransport` on macOS and, through a driver extension the app ships, on M-series iPads; `ScannerConnection.automatic()` to pick one), `ScannerSession` for queries and scans, `RawSpool` to write pages to disk as they arrive, `PrintAssembler` to pair each picture with its back, `ScannerWatch` to scan each stack as it is loaded, `ScannerHealthReader` for firmware and roller wear over SNMP. |
-| `PhastPhotoImaging` | Image processing, no Vision: `AutoCrop` (find, straighten and crop the print), `InkFraction` (blank backs), `BackText` (keep handwriting, drop lab codes; dates), `PenInk` (a lone word written in pen is kept), `Duplicates`/`DuplicateIndex`, enhancement (`removingRedEye`, `restoredFaded`, `autoEnhanced`, `adjusted`, `RGBImage.enhancedCopy`), `PhotoMetadata` and `PhotoOrientation` (lossless), `FastFotoImport`. |
+| `PhastPhotoImaging` | Image processing, no Vision: `AutoCrop` (find, straighten and crop the print), `InkFraction` (blank backs), `BackText` (keep handwriting, drop lab codes; dates), `PenInk` (a lone word written in pen is kept), `Duplicates`/`DuplicateIndex`, enhancement (`removingRedEye`, `restoredFaded`, `autoEnhanced`, `adjusted`, `RGBImage.enhancedCopy`), `PhotoMetadata` and `PhotoOrientation` (lossless), `ScanProvenance` (opt-in scanner, scan time, dpi and size in EXIF/TIFF/XMP or PDF document info), `FastFotoImport`. |
 | `PhastPhotoVision` | Apple Vision: `BackReader` (OCR of print backs), `BackPolicy` (which backs to keep), `AutoRotation` (faces, then scene), `EyeFinder` (for red-eye), `VisionWarmUp`. |
 | `PhastPhotoPipeline` | `PrintPipeline`: runs each print through ffscan's order (back text, crop, blank-back and fast-mode checks, duplicates, enhanced copy, rotation, metadata) and returns the files to save. Vision sits behind `PrintAnalyzer`, so tests and apps can inject results. |
 | `phastphoto` | A small macOS command-line tool for checking the library against a real scanner. |
@@ -116,6 +116,23 @@ let enhanced = try RGBImage.enhancedCopy(of: cropped.jpeg, eyes: eyes)
 let metadata = PhotoMetadata(title: "Beach", date: "1974")
 let tagged = try PhotoMetadata.write(metadata, to: enhanced.data)     // lossless: no re-encode
 try PhotoOrientation.setRotation(rotation.degrees, in: tagged).write(to: outputURL)
+```
+
+Scan provenance is opt-in. `ScanProvenance` writes the scanner, firmware, scan time, resolution, colour, side
+and pixel size into a JPEG, PNG, TIFF or HEIC as standard tags (TIFF `Make`/`Model`/`Software`/`DateTime`,
+EXIF `DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
+`aux:Firmware`), without re-encoding. It leaves EXIF `DateTimeOriginal` alone: for a print that is when the photo
+was taken. PDFs have no EXIF, so the same goes into the document information dictionary (`Subject`, `Creator`,
+`Producer`, `Keywords`, `CreationDate`), through PDFKit for an existing PDF or as `CGContext` auxiliary info for
+one you draw. The serial number is written only if you set it, and never into PDFs.
+
+```swift
+let info = try await session.info()
+let provenance = ScanProvenance(make: "Epson", model: info.productName, firmwareVersion: info.firmwareVersion,
+                                scannedAt: Date(), resolution: 600, colorMode: "color", side: "picture",
+                                software: "MyApp 1.0")
+let stamped = try provenance.write(to: page.jpeg)                 // image: metadata copy, no re-encode
+let pdf = try provenance.writePDF(to: pdfData, title: "Box 3")    // PDF: document info
 ```
 
 Things worth knowing (details in [docs/PROTOCOL.md](docs/PROTOCOL.md)):
@@ -208,6 +225,15 @@ result is printed (saved files, skipped sides and why, back text, rotation, dupl
 reported, the run carries on, and the exit status is 1. The first Vision call at a new path can take about a
 minute while models load (`VisionWarmUp`). Release builds (`swift run -c release`) process prints many times
 faster than Debug.
+
+`--metadata` (on `scan`, and on `process` for raws scanned with it) writes `ScanProvenance` into every saved JPEG:
+raw scans get the scanner model and firmware, scan time, dpi, colour and side; processed copies keep that and get
+their own size. `--metadata-serial` adds the serial number (it identifies your scanner: leave it out of files you
+share). `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
+
+```bash
+swift run phastphoto scan --metadata --sides picture --process --out scans
+```
 
 `health` prints the scanner's health report (`--show-identifiers` to include the serial, address and MAC):
 
