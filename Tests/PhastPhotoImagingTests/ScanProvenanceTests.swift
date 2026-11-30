@@ -292,7 +292,17 @@ import UniformTypeIdentifiers
         #expect(keywords?.contains("FF-680W") == true)
         #expect(keywords?.contains("600 dpi") == true)
         #expect(PDFDocument(data: written)?.pageCount == 1)
-        #expect(String(decoding: written, as: UTF8.self).contains("/Keywords (scan, Epson, FF-680W"))  // a text string, not an array
+        // Saved as one text string, not an array: read the Info dictionary itself (iOS's PDFKit lays the bytes out
+        // differently from macOS's, so don't search them).
+        #expect(Self.savedKeywords(written) == "scan, Epson, FF-680W, color, 600 dpi")
+    }
+
+    /// The saved Info dictionary's Keywords when it is a text string; nil when missing or another type (an array).
+    static func savedKeywords(_ pdf: Data) -> String? {
+        guard let document = CGPDFDocument(CGDataProvider(data: pdf as CFData)!), let info = document.info else { return nil }
+        var string: CGPDFStringRef?
+        guard CGPDFDictionaryGetString(info, "Keywords", &string), let string else { return nil }
+        return CGPDFStringCopyTextString(string) as String?
     }
 
     @Test func pdfLeavesSerialOut() throws {
