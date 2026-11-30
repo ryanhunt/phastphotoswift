@@ -119,6 +119,23 @@ import UniformTypeIdentifiers
         #expect((exif[kCGImagePropertyExifUserComment] as? String)?.contains("FF-680W") == true)
     }
 
+    /// TIFF keeps the scanner, dates and size; ImageIO's TIFF writer drops OffsetTime* and UserComment.
+    @Test func tiff() throws {
+        let image = RGBImage(width: 20, height: 12, fill: RGB(10, 120, 200))
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, UTType.tiff.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image.cgImage(), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let props = Self.properties(try Self.full.write(to: out as Data))
+        let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(tiff?[kCGImagePropertyTIFFModel] as? String == "FF-680W")
+        #expect(exif?[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:11:30 10:15:00")
+        #expect((exif?[kCGImagePropertyExifPixelXDimension] as? NSNumber)?.intValue == 20)
+        #expect(exif?[kCGImagePropertyExifUserComment] == nil)  // ImageIO's limitation, documented
+        #expect(exif?[kCGImagePropertyExifOffsetTimeDigitized] == nil)
+    }
+
     @Test func rejectsNonImages() {
         #expect(throws: PhotoMetadataError.unreadableImage) { try Self.full.write(to: Data("not an image".utf8)) }
     }
@@ -151,6 +168,7 @@ import UniformTypeIdentifiers
         #expect(keywords?.contains("FF-680W") == true)
         #expect(keywords?.contains("600 dpi") == true)
         #expect(PDFDocument(data: written)?.pageCount == 1)
+        #expect(String(decoding: written, as: UTF8.self).contains("/Keywords (scan, Epson, FF-680W"))  // a text string, not an array
     }
 
     @Test func pdfLeavesSerialOut() throws {

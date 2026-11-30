@@ -11,7 +11,8 @@ public enum ScanProvenancePDFError: Error, Equatable, Sendable {
 }
 
 /// PDF has no EXIF: provenance goes in the document information dictionary (shown by Preview's Inspector,
-/// Acrobat's Document Properties, `mdls` and Spotlight), which PDFKit also mirrors into the document's XMP.
+/// Acrobat's Document Properties, `mdls` and Spotlight). PDFKit writes only that dictionary, no XMP metadata
+/// stream (checked on macOS 27.2).
 ///
 /// | field | PDF key |
 /// |---|---|
@@ -19,7 +20,7 @@ public enum ScanProvenancePDFError: Error, Equatable, Sendable {
 /// | scanner (make, model, firmware) | `Creator` (the device the document came from) |
 /// | software | `Producer` |
 /// | scanned at | `CreationDate` (and `ModDate`) |
-/// | make, model, resolution, colour, "scan" | `Keywords` |
+/// | make, model, resolution, colour, "scan" | `Keywords`, one comma-separated text string as the PDF spec has it |
 ///
 /// The page size of a scanned page is already in the PDF (its media box), so the summary carries pixels only
 /// when you pass them. The serial number is left out of PDFs: documents get shared more than photos do.
@@ -30,7 +31,7 @@ extension ScanProvenance {
         var info: [CFString: Any] = [kCGPDFContextSubject: summary(width: width, height: height)]
         if let title, !title.isEmpty { info[kCGPDFContextTitle] = title }
         if let creator = scannerDescription ?? software { info[kCGPDFContextCreator] = creator }
-        if !keywords.isEmpty { info[kCGPDFContextKeywords] = keywords as CFArray }
+        if !keywords.isEmpty { info[kCGPDFContextKeywords] = keywordText as CFString }
         return info
     }
 
@@ -44,7 +45,9 @@ extension ScanProvenance {
             info[.creationDateAttribute] = scannedAt
             info[.modificationDateAttribute] = scannedAt
         }
-        if !keywords.isEmpty { info[.keywordsAttribute] = keywords }
+        // A string, not an array: PDFKit writes an array as `[ (a) (b) ]`, which the spec doesn't allow for
+        // Keywords. PDFKit still reads the string back as a list.
+        if !keywords.isEmpty { info[.keywordsAttribute] = keywordText }
         return info
     }
 
@@ -69,4 +72,7 @@ extension ScanProvenance {
         if let resolution { words.append("\(resolution) dpi") }
         return words
     }
+
+    /// `scan, Epson, FF-680W, color, 600 dpi`.
+    var keywordText: String { keywords.joined(separator: ", ") }
 }

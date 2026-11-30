@@ -22,7 +22,8 @@ import ImageIO
 /// that tag is for.
 ///
 /// Fields left `nil` are not written, and every tag already in the file that this does not set is kept. The
-/// compressed image data is copied, not re-encoded.
+/// compressed image data is copied, not re-encoded. ImageIO's TIFF writer drops `OffsetTime*` and `UserComment`
+/// (the rest is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset.
 ///
 /// For PDFs, see ``pdfDocumentInfo`` and ``writePDF(to:title:)``.
 public struct ScanProvenance: Equatable, Sendable {

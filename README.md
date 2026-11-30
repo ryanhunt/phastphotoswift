@@ -119,7 +119,7 @@ try PhotoOrientation.setRotation(rotation.degrees, in: tagged).write(to: outputU
 ```
 
 Scan provenance is opt-in. `ScanProvenance` writes the scanner, firmware, scan time, resolution, colour, side
-and pixel size into a JPEG, PNG, TIFF or HEIC as standard tags (TIFF `Make`/`Model`/`Software`/`DateTime`,
+and pixel size into a JPEG, PNG, TIFF or HEIC as standard tags (TIFF files lose the time zone offset and the comment) (TIFF `Make`/`Model`/`Software`/`DateTime`,
 EXIF `DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
 `aux:Firmware`), without re-encoding. It leaves EXIF `DateTimeOriginal` alone: for a print that is when the photo
 was taken. PDFs have no EXIF, so the same goes into the document information dictionary (`Subject`, `Creator`,
