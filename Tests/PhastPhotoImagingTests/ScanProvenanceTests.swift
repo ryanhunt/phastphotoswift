@@ -160,10 +160,14 @@ import UniformTypeIdentifiers
         #expect(attributes[PDFDocumentAttribute.titleAttribute] as? String == "Box 3")
         #expect(attributes[PDFDocumentAttribute.authorAttribute] as? String == "Someone")  // kept
         #expect(attributes[PDFDocumentAttribute.creatorAttribute] as? String == "Epson FF-680W (firmware 18.60)")
-        #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String == "phastphoto")
         #expect((attributes[PDFDocumentAttribute.subjectAttribute] as? String)?.hasPrefix("Scanned on Epson FF-680W") == true)
-        let created = attributes[PDFDocumentAttribute.creationDateAttribute] as? Date
-        #expect(created.map { abs($0.timeIntervalSince(Self.when)) < 1 } == true)
+        // macOS 26's PDFKit replaces Producer and both dates with its own when it writes (seen on CI, 26.7.2);
+        // macOS 27.2 keeps them.
+        if #available(macOS 27, iOS 27, *) {
+            #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String == "phastphoto")
+            let created = attributes[PDFDocumentAttribute.creationDateAttribute] as? Date
+            #expect(created.map { abs($0.timeIntervalSince(Self.when)) < 1 } == true)
+        }
         let keywords = attributes[PDFDocumentAttribute.keywordsAttribute] as? [String]
         #expect(keywords?.contains("FF-680W") == true)
         #expect(keywords?.contains("600 dpi") == true)

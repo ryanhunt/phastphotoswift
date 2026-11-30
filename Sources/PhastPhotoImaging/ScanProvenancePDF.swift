@@ -12,7 +12,8 @@ public enum ScanProvenancePDFError: Error, Equatable, Sendable {
 
 /// PDF has no EXIF: provenance goes in the document information dictionary (shown by Preview's Inspector,
 /// Acrobat's Document Properties, `mdls` and Spotlight). PDFKit writes only that dictionary, no XMP metadata
-/// stream (checked on macOS 27.2).
+/// stream (checked on macOS 27.2). PDFKit on macOS 26 (26.7.2) replaces `Producer`, `CreationDate` and `ModDate`
+/// with its own when it writes; macOS 27.2 keeps the values set here. iOS not checked.
 ///
 /// | field | PDF key |
 /// |---|---|

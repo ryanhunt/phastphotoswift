@@ -123,7 +123,7 @@ and pixel size into a JPEG, PNG, TIFF or HEIC as standard tags (TIFF files lose 
 EXIF `DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
 `aux:Firmware`), without re-encoding. It leaves EXIF `DateTimeOriginal` alone: for a print that is when the photo
 was taken. PDFs have no EXIF, so the same goes into the document information dictionary (`Subject`, `Creator`,
-`Producer`, `Keywords`, `CreationDate`), through PDFKit for an existing PDF or as `CGContext` auxiliary info for
+`Producer`, `Keywords`, `CreationDate`), through PDFKit for an existing PDF (PDFKit on macOS 26 overwrites `Producer` and the dates) or as `CGContext` auxiliary info for
 one you draw. The serial number is written only if you set it, and never into PDFs.
 
 ```swift
