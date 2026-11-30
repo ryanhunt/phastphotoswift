@@ -3,17 +3,22 @@
 //   phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
 //   phastphoto [--host HOST] health [--show-identifiers] [--community NAME]
 //   phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3] [--width IN]
-//                                [--sides picture|both|back|fast] [--watch] [--out DIR] [--process PIPELINE...]
-//   phastphoto process [--sides MODE] [--out DIR] [PIPELINE...] RAW...
+//                                [--sides picture|both|back|fast] [--watch] [--out DIR] [--metadata [--metadata-serial]]
+//                                [--process PIPELINE...]
+//   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
 //
 // Without --host the scanner is found with Bonjour (FF-680W only). PHASTPHOTO_HOST sets a default host.
 // --usb talks to a scanner on this Mac's USB instead (info, capa, status, scan; not health, which is Wi-Fi only).
 // The serial number is hidden unless --show-serial is given. `health` reads firmware, roller kit wear and
 // other values over SNMP (Wi-Fi only), hiding the serial, address and MAC unless --show-identifiers. `scan --process` saves the untouched scans in
 // OUT/raw and runs each print through PrintPipeline while the scan goes on; `process` does the same for raw
-// scans saved earlier.
+// scans saved earlier. --metadata writes the scan's provenance (scanner model and firmware, scan time, dpi, colour,
+// side, pixel size) into each saved JPEG as EXIF/TIFF/XMP (ScanProvenance); the serial number only with
+// --metadata-serial (saved copies drop a serial their raw carries unless it is given). A metadata write that
+// fails is reported and the page saved without it: it never stops a scan.
 
 import Foundation
+import os
 import PhastPhotoImaging
 import PhastPhotoPipeline
 import PhastPhotoProtocol
@@ -25,8 +30,10 @@ let usage = """
            phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3]
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch] [--out DIR]
-                                         [--process [PIPELINE OPTIONS]]
-           phastphoto process [--sides picture|both|back|fast] [--out DIR] [--software-crop] [PIPELINE OPTIONS]
+                                         [--metadata [--metadata-serial]] [--process [PIPELINE OPTIONS]]
+           phastphoto process [--sides picture|both|back|fast] [--out DIR] [--software-crop]
+                              [--metadata [--metadata-serial]]
+                              [PIPELINE OPTIONS]
                               RAW-FILE-OR-FOLDER...
            (--single-sided = --sides fast, --picture-only = --sides picture; default --sides both)
 
@@ -246,7 +253,19 @@ func describe(_ page: SpooledPage) -> String {
             throw UsageError(description: "pipeline options need --process")
         }
         let processing = process ? pipelineOptions : nil
+        let metadataSerial = flag("--metadata-serial")
+        let metadata = flag("--metadata") || metadataSerial
         try settings.validate()
+        // Model and firmware come from the session's INFO (a scan without --watch); a watch opens its own sessions.
+        let provenance = metadata ? ScanProvenance(make: "Epson", model: ScannerSession.supportedModel,
+                                                   resolution: settings.resolution,
+                                                   colorMode: settings.colorMode == .gray ? "gray" : "color",
+                                                   software: "phastphoto") : nil
+        let scannerInfo = OSAllocatedUnfairLock<ScannerInfo?>(initialState: nil)
+        if metadata, watch {
+            print("note: --watch doesn't read the scanner's INFO, so the files carry the model but no firmware"
+                  + (metadataSerial ? " or serial number" : ""))
+        }
 
         let target = try await resolve(host: host, usb: usb)
         let spool = StackedSpool(RawSpool(directory: processing == nil ? out : out.appending(path: "raw"), mode: mode))
@@ -257,15 +276,22 @@ func describe(_ page: SpooledPage) -> String {
         // separate task runs the pipeline, so the scan loop only ever writes a file.
         let queue = processing.map { pipelineSettings in
             ProcessingQueue(spool: spool, folder: PrintFolder(directory: out, mode: mode, settings: pipelineSettings,
-                                                              stamp: spool.stamp))
+                                                              stamp: spool.stamp, provenance: provenance,
+                                                              keepSerialNumber: metadataSerial))
+        }
+
+        /// The page with its provenance written in (--metadata); never throws, so it can't stop the scan.
+        @Sendable func stamped(_ page: ScannedPage) -> ScannedPage {
+            ScanStamp.page(page, provenance: provenance, info: scannerInfo.withLock { $0 }, includeSerial: metadataSerial,
+                           mode: finalMode)
         }
 
         @Sendable func handle(_ page: ScannedPage) throws {
             if let queue {
-                print(describe(try queue.add(page)))
+                print(describe(try queue.add(stamped(page))))
             } else {
                 guard finalMode.keeps(finalMode.relabelled(page.side)) else { return }
-                print(describe(try spool.write(page)))
+                print(describe(try spool.write(stamped(page))))
             }
         }
 
@@ -303,7 +329,11 @@ func describe(_ page: SpooledPage) -> String {
         } else {
             let task = Task {
                 try await ScannerSession.withSession(transport: target.makeTransport()) { session in
-                    try await session.scan(finalSettings) { try handle($0) }
+                    if metadata {
+                        let info = try await session.info()  // cached by open(): no extra exchange
+                        scannerInfo.withLock { $0 = info }
+                    }
+                    return try await session.scan(finalSettings) { try handle($0) }
                 }
             }
             let summary: ScanSummary
@@ -324,6 +354,10 @@ func describe(_ page: SpooledPage) -> String {
         // Raws from scans with hardware crop (the default) are already cut to the paper. Older raws, or scans with
         // --no-hardware-crop, still have the backing: crop those in software.
         let softwareCrop = flag("--software-crop")
+        // Raws stamped by `scan --metadata` always get their copies' size and side brought up to date; --metadata
+        // also stamps raws that carry nothing. --metadata-serial keeps a serial the raws carry.
+        let keepSerial = flag("--metadata-serial")
+        let provenance = flag("--metadata") || keepSerial ? ScanProvenance(software: "phastphoto") : nil
         let out = URL(filePath: try option("--out") ?? "processed", directoryHint: .isDirectory)
         let settings = try pipelineSettings()
         if let unknown = arguments.first(where: { $0.hasPrefix("--") }) {
@@ -335,7 +369,8 @@ func describe(_ page: SpooledPage) -> String {
         for (url, reason) in ignored { print("ignored \(url.lastPathComponent): \(reason)") }
         guard !prints.isEmpty else { throw UsageError(description: "no raw scans to process") }
         print("processing \(count(prints.count, "print")) (\(mode.rawValue) mode) into \(out.path)")
-        let folder = PrintFolder(directory: out, mode: mode, settings: settings, stamp: RawSpool(directory: out).stamp)
+        let folder = PrintFolder(directory: out, mode: mode, settings: settings, stamp: RawSpool(directory: out).stamp,
+                                 provenance: provenance, keepSerialNumber: keepSerial)
         for (index, item) in prints.enumerated() {
             do {
                 for page in try RawScanFiles.pages(of: item, index: index, mode: mode, hardwareCropped: !softwareCrop) {

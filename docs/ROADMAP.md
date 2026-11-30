@@ -30,6 +30,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Back text, back policy, print assembly | 3.1, 3.3, 3.4 | Done (`BackText`, `BackPolicy`, `PrintAssembler`) |
 | Back OCR | 3.2, 3.5 | Code done (`BackReader`, `PenInk`); one real handwritten back read (28 Nov 2026), more needed **[Device]** |
 | Orientation tag, metadata | 4.1, 4.4 | Done (`PhotoOrientation`, `PhotoMetadata`, lossless) |
+| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`) |
 | Face roll, scene fallback | 4.2, 4.3 | Code done (`AutoRotation`); four real prints (28 Nov 2026), more needed **[Device]** |
 | Duplicates | 5.1, 5.2 | Done (`Duplicates`, `DuplicateIndex`) |
 | Threshold on real rescans | 5.3 | Open **[HW]** |
@@ -265,6 +266,22 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
   → `YYYY:MM:DD 00:00:00`); the back-text merge (`:470-474`).
 - Tests: write then read; list de-duplication; GPS read (`test_ffscan.py:225-234`); compare tags with
   `exiftool` once by hand.
+
+**4.5 Scan provenance** (`PhastPhotoImaging/ScanProvenance.swift`, `ScanProvenancePDF.swift`; not in ffscan).
+- Opt-in. Images: TIFF `Make`, `Model`, `Software`, `DateTime` (filled by ImageIO from `xmp:ModifyDate`),
+  resolution; EXIF `DateTimeDigitized`, `OffsetTime(Digitized)`, `PixelX/YDimension`, `UserComment` (one ASCII
+  line, size as shown), `BodySerialNumber` only when set; XMP `xmp:CreatorTool`, `xmp:CreateDate`,
+  `xmp:ModifyDate`, `aux:Firmware`. Never `DateTimeOriginal` (the photo's own date). Metadata copy through
+  ImageIO, no re-encode; JPEG, PNG and TIFF tested (TIFF loses offsets and the comment), HEIC refused. The file's
+  orientation is restated, or ImageIO drops Software and DateTime from a patch without Make, Model or resolution.
+- `read(from:)`: colour from the image's colour model; the date only with its offset; any dpi but 72.
+- PDF: document info `Subject` (the summary), `Creator` (scanner), `Producer` (software), `Keywords` (one string),
+  `CreationDate`/`ModDate`, via PDFKit or `kCGPDFContext*` keys; an existing Subject and Creator win, keywords are
+  merged. No serial. The package itself makes no PDFs.
+- CLI: `scan --metadata [--metadata-serial]` stamps raws in the scan loop (model and firmware from `INFO`); a
+  failed stamp is a note, never a scan error. `PrintFolder` re-stamps copies of raws that carry provenance (or all
+  copies with `--metadata`) with their own size and side, and strips a carried serial unless `--metadata-serial`.
+- Reviewed (Fable, 30 Nov 2026); not yet run against a scanner with `--metadata`.
 
 ## Phase 5: duplicates (`PhastPhotoImaging/Duplicates.swift`)
 
