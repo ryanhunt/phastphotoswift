@@ -14,8 +14,10 @@ import PhastPhotoVision
 ///     OUT/Enhanced/<stamp>_scan_001.jpg enhanced copy (--enhance)
 ///     OUT/.phastphoto-duplicates.json   hash cache for the duplicate check
 ///
-/// With a `provenance` (`--metadata`), every saved JPEG carries it (``ScanProvenance``): what the raw scan
-/// already has (from `scan --metadata`) is read back and kept, with the saved size and side brought up to date.
+/// With a `provenance` (`--metadata`), every saved JPEG carries it (``ScanProvenance``). A raw that already
+/// carries provenance (from `scan --metadata`) keeps it in its copies, with or without `--metadata`, and the
+/// saved size and side are brought up to date so the copy never repeats the raw's. A serial number the raw
+/// carries is dropped from the copies unless `keepSerialNumber` (`--metadata-serial`).
 ///
 /// Pictures already in `OUT` (not its subfolders, not backs) are the duplicate candidates, so prints saved
 /// earlier in the same run count. Processing errors are reported per print and never stop the run: the raw
@@ -34,6 +36,7 @@ actor PrintFolder {
     let mode: SideMode
     let stamp: String
     let provenance: ScanProvenance?
+    let keepSerialNumber: Bool
     private let pipeline: PrintPipeline
     private let duplicateIndex: DuplicateIndex
     private let log: @Sendable (String) -> Void
@@ -49,10 +52,11 @@ actor PrintFolder {
     ///   - warmUp: run ``VisionWarmUp`` before the first print (the first Vision call at a new app path can take
     ///     about a minute on Apple silicon). Off in tests, which inject an analyzer.
     init(directory: URL, mode: SideMode, settings: PrintPipelineSettings, analyzer: any PrintAnalyzer = VisionAnalyzer(),
-         stamp: String, provenance: ScanProvenance? = nil, warmUp: Bool = true,
+         stamp: String, provenance: ScanProvenance? = nil, keepSerialNumber: Bool = false, warmUp: Bool = true,
          log: @escaping @Sendable (String) -> Void = { print($0) }) {
         self.directory = directory
         self.provenance = provenance
+        self.keepSerialNumber = keepSerialNumber
         self.mode = mode
         self.stamp = stamp
         self.warmUp = warmUp
@@ -155,16 +159,20 @@ actor PrintFolder {
     /// `jpeg` with ``provenance`` written in: the file's own provenance (the raw scan's) first, this folder's for
     /// what it lacks, the software always this folder's. A file that can't be stamped is saved as it is.
     private func stamped(_ jpeg: Data, side: ScanSide) -> Data {
-        guard let provenance else { return jpeg }
-        var merged = ScanProvenance.read(from: jpeg) ?? provenance
-        merged.make = merged.make ?? provenance.make
-        merged.model = merged.model ?? provenance.model
-        merged.firmwareVersion = merged.firmwareVersion ?? provenance.firmwareVersion
-        merged.resolution = merged.resolution ?? provenance.resolution
-        merged.colorMode = provenance.colorMode
-        merged.software = provenance.software ?? merged.software
+        let carried = ScanProvenance.read(from: jpeg)
+        guard provenance != nil || carried != nil else { return jpeg }  // nothing asked for, nothing to update
+        var merged = carried ?? ScanProvenance()
+        if let provenance {
+            merged.make = merged.make ?? provenance.make
+            merged.model = merged.model ?? provenance.model
+            merged.firmwareVersion = merged.firmwareVersion ?? provenance.firmwareVersion
+            merged.resolution = merged.resolution ?? provenance.resolution
+            merged.colorMode = provenance.colorMode ?? merged.colorMode
+            merged.software = provenance.software ?? merged.software
+        }
         merged.side = side == .b ? "picture" : "back"
-        do { return try merged.write(to: jpeg) } catch {
+        if !keepSerialNumber { merged.serialNumber = nil }
+        do { return try merged.write(to: jpeg, removingSerialNumber: !keepSerialNumber) } catch {
             log("note: couldn't write the scan metadata: \(describe(error))")
             return jpeg
         }
@@ -182,6 +190,31 @@ actor PrintFolder {
         }
         try data.write(to: url, options: .withoutOverwriting)
         return url
+    }
+}
+
+/// `scan --metadata` in the scan loop: the page with its provenance written in. Never throws: a page that can't
+/// be stamped is reported and kept as the scanner sent it, since an error here would cancel the scan mid-page
+/// (and jam the scanner).
+enum ScanStamp {
+    static func page(_ page: ScannedPage, provenance: ScanProvenance?, info: ScannerInfo?, includeSerial: Bool,
+                     mode: SideMode, now: Date = Date(), log: (String) -> Void = { print($0) }) -> ScannedPage {
+        guard var provenance else { return page }
+        if let info {
+            provenance.model = info.productName ?? provenance.model
+            provenance.firmwareVersion = info.firmwareVersion
+            if includeSerial { provenance.serialNumber = info.serialNumber }
+        }
+        provenance.scannedAt = now
+        provenance.side = mode.relabelled(page.side) == .b ? "picture" : "back"
+        do {
+            return ScannedPage(index: page.index, side: page.side, width: page.width, height: page.height,
+                               jpeg: try provenance.write(to: page.jpeg), stats: page.stats,
+                               hardwareCropped: page.hardwareCropped)
+        } catch {
+            log("note: page \(page.index + 1) saved without scan metadata: \(describe(error))")
+            return page
+        }
     }
 }
 

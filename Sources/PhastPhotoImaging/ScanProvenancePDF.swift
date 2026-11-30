@@ -52,11 +52,21 @@ extension ScanProvenance {
         return info
     }
 
-    /// Returns the PDF with the provenance merged into its document information (other keys are kept).
+    /// Returns the PDF with the provenance merged into its document information. What the document already says
+    /// wins where it is about the document: an existing `Subject` and `Creator` are kept, `Keywords` are merged
+    /// (no duplicates, existing ones first), and `Title` changes only when you pass one. `Producer` and the dates
+    /// are set, since they describe this scan. Every other key is kept.
     public func writePDF(to data: Data, title: String? = nil) throws -> Data {
         guard let document = PDFDocument(data: data) else { throw ScanProvenancePDFError.unreadablePDF }
         var attributes = document.documentAttributes ?? [:]
-        for (key, value) in pdfDocumentInfo(title: title) { attributes[key] = value }
+        func has(_ key: PDFDocumentAttribute) -> Bool { (attributes[key] as? String).map { !$0.isEmpty } ?? false }
+        for (key, value) in pdfDocumentInfo(title: title) {
+            switch key {
+            case .subjectAttribute where has(key), .creatorAttribute where has(key): continue
+            case .keywordsAttribute: attributes[key] = Self.mergedKeywords(attributes[key], keywords)
+            default: attributes[key] = value
+            }
+        }
         document.documentAttributes = attributes
         guard let out = document.dataRepresentation() else { throw ScanProvenancePDFError.writeFailed }
         return out
@@ -72,6 +82,17 @@ extension ScanProvenance {
         for value in [make, model, colorMode] { if let value, !value.isEmpty { words.append(value) } }
         if let resolution { words.append("\(resolution) dpi") }
         return words
+    }
+
+    /// Existing keywords (PDFKit reads them as a list or a string) followed by the new ones not already there,
+    /// as one comma-separated string.
+    static func mergedKeywords(_ existing: Any?, _ new: [String]) -> String {
+        var words: [String] = []
+        if let list = existing as? [String] { words = list }
+        if let text = existing as? String { words = text.split(separator: ",").map(String.init) }
+        words = words.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for word in new where !words.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) { words.append(word) }
+        return words.joined(separator: ", ")
     }
 
     /// `scan, Epson, FF-680W, color, 600 dpi`.

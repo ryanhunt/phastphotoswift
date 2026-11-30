@@ -1,5 +1,13 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
+
+/// Failures of ``ScanProvenance/write(to:removingSerialNumber:)`` beyond an unreadable image.
+public enum ScanProvenanceError: Error, Equatable, Sendable {
+    /// ImageIO can't add these tags to this format without losing most of them (HEIC: a metadata copy keeps
+    /// almost nothing, checked on macOS 27.2). The type identifier is given.
+    case unsupportedFormat(String)
+}
 
 /// Where and how a scan was made: scanner, firmware, time, resolution, colour, side. Opt-in: nothing in the
 /// package writes it unless you ask (`phastphoto scan --metadata`, or ``write(to:)`` from your app).
@@ -10,7 +18,7 @@ import ImageIO
 /// |---|---|
 /// | make, model | TIFF `Make`, `Model` |
 /// | software | TIFF `Software`, XMP `xmp:CreatorTool` |
-/// | scanned at | TIFF `DateTime`, EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, XMP `xmp:CreateDate` |
+/// | scanned at | TIFF `DateTime`, EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, XMP `xmp:CreateDate`, `xmp:ModifyDate` |
 /// | resolution | TIFF `XResolution`, `YResolution`, `ResolutionUnit` (inches) |
 /// | dimensions | EXIF `PixelXDimension`, `PixelYDimension`, read from the image itself |
 /// | firmware | XMP `aux:Firmware` (Adobe's camera namespace) |
@@ -22,8 +30,13 @@ import ImageIO
 /// that tag is for.
 ///
 /// Fields left `nil` are not written, and every tag already in the file that this does not set is kept. The
-/// compressed image data is copied, not re-encoded. ImageIO's TIFF writer drops `OffsetTime*` and `UserComment`
-/// (the rest is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset.
+/// compressed image data is copied, not re-encoded, so the pixels are the scanner's, but the file is no longer
+/// byte for byte what the scanner sent.
+///
+/// Formats: JPEG and PNG keep everything. ImageIO's TIFF writer drops `OffsetTime*` and `UserComment` (the rest
+/// is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset. HEIC and other
+/// formats are refused (``ScanProvenanceError/unsupportedFormat(_:)``): ImageIO keeps almost none of the tags.
+/// `UserComment` is ASCII, so the summary is transliterated (`ü` → `u`).
 ///
 /// For PDFs, see ``pdfDocumentInfo`` and ``writePDF(to:title:)``.
 public struct ScanProvenance: Equatable, Sendable {
@@ -40,7 +53,7 @@ public struct ScanProvenance: Equatable, Sendable {
     public var timeZone: TimeZone
     /// Scan resolution in dots per inch.
     public var resolution: Int?
-    /// `color` or `gray`, as people read it.
+    /// `color` or `gray`, as people read it. ``read(from:)`` takes it from the image's colour model.
     public var colorMode: String?
     /// Which side of the print, such as `picture` or `back`.
     public var side: String?
@@ -85,16 +98,44 @@ public struct ScanProvenance: Equatable, Sendable {
 
     // MARK: Images
 
-    /// Returns `data` (JPEG, PNG, TIFF or HEIC) with the provenance written in, everything else untouched.
-    public func write(to data: Data) throws -> Data {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 else {
+    /// True when no field is set (the time zone alone doesn't count): ``write(to:removingSerialNumber:)`` then
+    /// leaves the file alone.
+    public var isEmpty: Bool {
+        make == nil && model == nil && firmwareVersion == nil && serialNumber == nil && scannedAt == nil
+            && resolution == nil && colorMode == nil && side == nil && software == nil
+    }
+
+    /// The formats ``write(to:removingSerialNumber:)`` accepts.
+    public static let supportedTypes: [UTType] = [.jpeg, .png, .tiff]
+
+    /// Returns `data` (JPEG, PNG or TIFF) with the provenance written in, everything else untouched.
+    ///
+    /// - Parameter removingSerialNumber: also delete a `BodySerialNumber` the file already has (when this
+    ///   provenance sets none). Use it for copies made to share: a serial on the original otherwise follows it.
+    public func write(to data: Data, removingSerialNumber: Bool = false) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source) as String? else {
             throw PhotoMetadataError.unreadableImage
         }
+        guard Self.supportedTypes.contains(where: { $0.identifier == type }) else {
+            throw ScanProvenanceError.unsupportedFormat(type)
+        }
+        let existing = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
+        let dropSerial = removingSerialNumber && serialNumber == nil
+            && existing.flatMap { CGImageMetadataCopyTagWithPath($0, nil, "exifEX:BodySerialNumber" as CFString) } != nil
+        guard !isEmpty || dropSerial else { return data }
+
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
         let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue
         let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
+        let orientation = PhotoMetadata.currentOrientationTag(source)
+        // The picture as shown: orientations 5-8 turn it a quarter, swapping width and height.
+        let shown = (5...8).contains(orientation) ? (height, width) : (width, height)
 
-        let patch = CGImageMetadataCreateMutable()
+        // Removing a tag needs the whole metadata (a merge can only add), so start from a copy of it then.
+        let patch: CGMutableImageMetadata = dropSerial ? CGImageMetadataCreateMutableCopy(existing!)! : CGImageMetadataCreateMutable()
+        if dropSerial { CGImageMetadataRemoveTagWithPath(patch, nil, "exifEX:BodySerialNumber" as CFString) }
+        guard !isEmpty else { return try Self.rewrite(source, patch, merge: false) }
         func set(_ path: String, _ value: String?) {
             guard let value, !value.isEmpty else { return }
             CGImageMetadataSetValueWithPath(patch, nil, path as CFString, value as CFString)
@@ -109,7 +150,9 @@ public struct ScanProvenance: Equatable, Sendable {
             set("tiff:ResolutionUnit", "2")
         }
         if let scannedAt {
-            set("tiff:DateTime", Self.exifDate(scannedAt, timeZone))
+            // ImageIO fills TIFF DateTime from this. Setting DateTime itself instead makes it copy DateTime's EXIF
+            // format into xmp:ModifyDate, which isn't valid XMP.
+            set("xmp:ModifyDate", Self.isoDate(scannedAt, timeZone))
             set("exif:DateTimeDigitized", Self.exifDate(scannedAt, timeZone))
             set("exif:OffsetTimeDigitized", Self.offset(scannedAt, timeZone))
             set("exif:OffsetTime", Self.offset(scannedAt, timeZone))
@@ -124,8 +167,29 @@ public struct ScanProvenance: Equatable, Sendable {
             Self.registerAux(patch)
             set("aux:Firmware", firmwareVersion)
         }
-        set("exif:UserComment", summary(width: width, height: height))
-        return try PhotoMetadata.rewrite(source, merging: patch)
+        set("exif:UserComment", Self.ascii(summary(width: shown.0, height: shown.1)))
+        // ImageIO drops TIFF tags such as Software and DateTime from a patch with no Make, Model or resolution
+        // unless the orientation comes along (as for PhotoMetadata's ImageDescription): restate the file's own.
+        set("tiff:Orientation", String(orientation))
+        return try Self.rewrite(source, patch, merge: !dropSerial)
+    }
+
+    /// Copies the image without re-encoding: `patch` merged into the file's metadata, or replacing it.
+    static func rewrite(_ source: CGImageSource, _ patch: CGImageMetadata, merge: Bool) throws -> Data {
+        if merge { return try PhotoMetadata.rewrite(source, merging: patch) }
+        guard let type = CGImageSourceGetType(source) else { throw PhotoMetadataError.unreadableImage }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil),
+              CGImageDestinationCopyImageSource(destination, source, [kCGImageDestinationMetadata: patch] as CFDictionary, nil) else {
+            throw PhotoMetadataError.writeFailed
+        }
+        return out as Data
+    }
+
+    /// EXIF `UserComment` is written as ASCII (ImageIO turns anything else into `?`).
+    static func ascii(_ text: String) -> String {
+        let latin = text.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? text
+        return String(latin.unicodeScalars.map { $0.isASCII ? Character($0) : "?" })
     }
 
     /// Writes the provenance into the image file in place (atomically).
@@ -133,9 +197,11 @@ public struct ScanProvenance: Equatable, Sendable {
         try write(to: Data(contentsOf: url)).write(to: url, options: .atomic)
     }
 
-    /// The provenance a file already carries (as ``write(to:)`` wrote it, or a camera or other scanner app),
-    /// or nil when it has no make, model or digitized date. Colour mode and side are not stored on their own
-    /// and come back nil.
+    /// The provenance a file already carries (as ``write(to:removingSerialNumber:)`` wrote it, or another
+    /// scanner app), or nil when it has no make, model or digitized date. The colour mode comes from the image's
+    /// colour model; the side is not stored on its own and comes back nil. `scannedAt` is returned only with
+    /// its time zone offset (`OffsetTimeDigitized`): without one the local time can't be placed, and a
+    /// re-stamp should leave the file's date alone rather than write this Mac's offset as fact.
     public static func read(from data: Data) -> ScanProvenance? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 else {
             return nil
@@ -148,16 +214,18 @@ public struct ScanProvenance: Equatable, Sendable {
         var provenance = ScanProvenance(make: text(tiff[kCGImagePropertyTIFFMake]), model: text(tiff[kCGImagePropertyTIFFModel]),
                                         serialNumber: text(exif[kCGImagePropertyExifBodySerialNumber]),
                                         software: text(tiff[kCGImagePropertyTIFFSoftware]))
-        if let offset = text(exif[kCGImagePropertyExifOffsetTimeDigitized]), let zone = timeZone(offset: offset) {
+        if let offset = text(exif[kCGImagePropertyExifOffsetTimeDigitized]), let zone = timeZone(offset: offset),
+           let digitized = text(exif[kCGImagePropertyExifDateTimeDigitized]) {
             provenance.timeZone = zone
-        }
-        if let digitized = text(exif[kCGImagePropertyExifDateTimeDigitized]) {
-            provenance.scannedAt = formatter("yyyy:MM:dd HH:mm:ss", provenance.timeZone).date(from: digitized)
+            provenance.scannedAt = formatter("yyyy:MM:dd HH:mm:ss", zone).date(from: digitized)
         }
         if let dpi = (tiff[kCGImagePropertyTIFFXResolution] as? NSNumber)?.intValue,
-           (tiff[kCGImagePropertyTIFFResolutionUnit] as? NSNumber)?.intValue == 2, dpi > 72 {  // 72 is ImageIO's default
-            provenance.resolution = dpi
+           (tiff[kCGImagePropertyTIFFResolutionUnit] as? NSNumber)?.intValue == 2, dpi > 0, dpi != 72 {
+            provenance.resolution = dpi  // 72 is ImageIO's default, and not a scan resolution
         }
+        let model = props[kCGImagePropertyColorModel] as? String
+        if model == kCGImagePropertyColorModelGray as String { provenance.colorMode = "gray" }
+        if model == kCGImagePropertyColorModelRGB as String { provenance.colorMode = "color" }
         if let xmp = CGImageSourceCopyMetadataAtIndex(source, 0, nil), let copy = CGImageMetadataCreateMutableCopy(xmp) {
             registerAux(copy)
             provenance.firmwareVersion = text(CGImageMetadataCopyStringValueWithPath(copy, nil, "aux:Firmware" as CFString))

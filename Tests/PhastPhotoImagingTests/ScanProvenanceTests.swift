@@ -136,6 +136,126 @@ import UniformTypeIdentifiers
         #expect(exif?[kCGImagePropertyExifOffsetTimeDigitized] == nil)
     }
 
+    static func exif(_ data: Data) -> [CFString: Any] { properties(data)[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:] }
+    static func tiffDict(_ data: Data) -> [CFString: Any] { properties(data)[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:] }
+
+    /// Without Make, Model or resolution ImageIO used to drop Software and DateTime.
+    @Test func sparseProvenanceKeepsTIFFTags() throws {
+        let written = try ScanProvenance(scannedAt: Self.when, timeZone: Self.sydney, software: "phastphoto").write(to: try syntheticJPEG())
+        #expect(Self.tiffDict(written)[kCGImagePropertyTIFFSoftware] as? String == "phastphoto")
+        #expect(Self.tiffDict(written)[kCGImagePropertyTIFFDateTime] as? String == "2026:11:30 10:15:00")
+        let rotated = try ScanProvenance(software: "phastphoto").write(to: try syntheticJPEG(properties: [kCGImagePropertyOrientation: 8]))
+        #expect((Self.properties(rotated)[kCGImagePropertyOrientation] as? NSNumber)?.intValue == 8)
+    }
+
+    @Test func heicIsRefused() throws {
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(destination, RGBImage(width: 64, height: 48, fill: RGB(9, 99, 199)).cgImage(), nil)
+        guard CGImageDestinationFinalize(destination) else { return }  // no HEIC encoder here
+        #expect(throws: ScanProvenanceError.unsupportedFormat(UTType.heic.identifier)) { try Self.full.write(to: out as Data) }
+    }
+
+    @Test func removesACarriedSerialOnRequest() throws {
+        var withSerial = Self.full
+        withSerial.serialNumber = "TEST000000"
+        let photo = try PhotoMetadata.write(PhotoMetadata(title: "Beach", date: "1986-07-04"),
+                                            to: try syntheticJPEG(properties: [kCGImagePropertyOrientation: 6]))
+        let original = try withSerial.write(to: photo)
+        let kept = try ScanProvenance(side: "back").write(to: original)
+        #expect(Self.exif(kept)[kCGImagePropertyExifBodySerialNumber] as? String == "TEST000000")  // a merge keeps it
+        let stripped = try ScanProvenance(side: "back").write(to: original, removingSerialNumber: true)
+        #expect(Self.exif(stripped)[kCGImagePropertyExifBodySerialNumber] == nil)
+        #expect(!String(decoding: stripped, as: UTF8.self).contains("TEST000000"))
+        #expect(Self.tiffDict(stripped)[kCGImagePropertyTIFFModel] as? String == "FF-680W")
+        #expect((Self.properties(stripped)[kCGImagePropertyOrientation] as? NSNumber)?.intValue == 6)
+        #expect(try PhotoMetadata.read(from: stripped).title == "Beach")
+        #expect(try PhotoMetadata.read(from: stripped).date == "1986-07-04")
+        #expect(scanData(of: stripped) == scanData(of: original))
+        // Nothing to set and a serial to drop: only the serial goes.
+        let onlyDropped = try ScanProvenance().write(to: original, removingSerialNumber: true)
+        #expect(Self.exif(onlyDropped)[kCGImagePropertyExifBodySerialNumber] == nil)
+        #expect(ScanProvenance.read(from: onlyDropped)?.firmwareVersion == "18.60")
+    }
+
+    @Test(arguments: ["America/St_Johns", "Asia/Kolkata", "America/Los_Angeles", "UTC"])
+    func offsetsRoundTrip(zone: String) throws {
+        let provenance = ScanProvenance(model: "FF-680W", scannedAt: Self.when, timeZone: TimeZone(identifier: zone)!)
+        let read = try #require(ScanProvenance.read(from: try provenance.write(to: try syntheticJPEG())))
+        #expect(read.scannedAt == Self.when)
+        #expect(read.timeZone.secondsFromGMT(for: Self.when) == TimeZone(identifier: zone)!.secondsFromGMT(for: Self.when))
+    }
+
+    /// A digitized date with no offset can't be placed, so it isn't returned (a re-stamp leaves it alone).
+    @Test func noOffsetNoDate() throws {
+        let jpeg = try syntheticJPEG(properties: [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Other"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeDigitized: "2001:02:03 04:05:06"],
+        ])
+        let read = try #require(ScanProvenance.read(from: jpeg))
+        #expect(read.make == "Other")
+        #expect(read.scannedAt == nil)
+        let restamped = try read.write(to: jpeg)
+        #expect(Self.exif(restamped)[kCGImagePropertyExifDateTimeDigitized] as? String == "2001:02:03 04:05:06")
+        #expect(Self.exif(restamped)[kCGImagePropertyExifOffsetTimeDigitized] == nil)
+    }
+
+    @Test(arguments: [50, 75, 100, 300, 600, 1200])
+    func resolutionRoundTrips(dpi: Int) throws {
+        let read = ScanProvenance.read(from: try ScanProvenance(model: "FF-680W", resolution: dpi).write(to: try syntheticJPEG()))
+        #expect(read?.resolution == dpi)
+    }
+
+    @Test func colourModeComesFromTheImage() throws {
+        #expect(ScanProvenance.read(from: try ScanProvenance(model: "M").write(to: try syntheticJPEG()))?.colorMode == "color")
+        let gray = NSMutableData()
+        let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        let destination = CGImageDestinationCreateWithData(gray, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        #expect(ScanProvenance.read(from: try ScanProvenance(model: "M").write(to: gray as Data))?.colorMode == "gray")
+    }
+
+    @Test func commentIsASCII() throws {
+        let written = try ScanProvenance(model: "FF-680W", software: "Fotoübersicht 写真").write(to: try syntheticJPEG())
+        let comment = try #require(Self.exif(written)[kCGImagePropertyExifUserComment] as? String)
+        #expect(comment.contains("Fotoubersicht"))
+        #expect(!comment.contains("?"))
+        #expect(Self.tiffDict(written)[kCGImagePropertyTIFFSoftware] as? String == "Fotoübersicht 写真")
+    }
+
+    @Test func emptyProvenanceWritesNothing() throws {
+        let jpeg = try syntheticJPEG()
+        #expect(try ScanProvenance().write(to: jpeg) == jpeg)
+        #expect(ScanProvenance().isEmpty)
+        #expect(!ScanProvenance(side: "back").isEmpty)
+    }
+
+    @Test func commentSizeFollowsOrientation() throws {
+        let written = try Self.full.write(to: try syntheticJPEG(width: 48, height: 32, properties: [kCGImagePropertyOrientation: 6]))
+        #expect((Self.exif(written)[kCGImagePropertyExifUserComment] as? String)?.contains("32 x 48 px") == true)
+        #expect((Self.exif(written)[kCGImagePropertyExifPixelXDimension] as? NSNumber)?.intValue == 48)  // stored pixels
+    }
+
+    @Test func xmpModifyDateIsXMP() throws {
+        let written = try Self.full.write(to: try syntheticJPEG())
+        let xmp = try #require(CGImageSourceCopyMetadataAtIndex(CGImageSourceCreateWithData(written as CFData, nil)!, 0, nil))
+        let modify = CGImageMetadataCopyStringValueWithPath(xmp, nil, "xmp:ModifyDate" as CFString) as String?
+        #expect(modify?.hasPrefix("2026-11-30T10:15:00") == true)
+    }
+
+    @Test func pdfKeepsTheDocumentsOwnFields() throws {
+        let pdf = Self.syntheticPDF(info: [kCGPDFContextSubject: "Family letters", kCGPDFContextCreator: "Letter app",
+                                           kCGPDFContextKeywords: "family, 1986, Scan" as CFString])
+        let attributes = try #require(PDFDocument(data: try Self.full.writePDF(to: pdf))?.documentAttributes)
+        #expect(attributes[PDFDocumentAttribute.subjectAttribute] as? String == "Family letters")
+        #expect(attributes[PDFDocumentAttribute.creatorAttribute] as? String == "Letter app")
+        let keywords = attributes[PDFDocumentAttribute.keywordsAttribute] as? [String]
+        #expect(keywords == ["family", "1986", "Scan", "Epson", "FF-680W", "color", "600 dpi"])
+        #expect(attributes[PDFDocumentAttribute.titleAttribute] == nil)
+    }
+
     @Test func rejectsNonImages() {
         #expect(throws: PhotoMetadataError.unreadableImage) { try Self.full.write(to: Data("not an image".utf8)) }
     }

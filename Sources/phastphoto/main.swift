@@ -5,7 +5,7 @@
 //   phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3] [--width IN]
 //                                [--sides picture|both|back|fast] [--watch] [--out DIR] [--metadata [--metadata-serial]]
 //                                [--process PIPELINE...]
-//   phastphoto process [--sides MODE] [--out DIR] [--metadata] [PIPELINE...] RAW...
+//   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
 //
 // Without --host the scanner is found with Bonjour (FF-680W only). PHASTPHOTO_HOST sets a default host.
 // --usb talks to a scanner on this Mac's USB instead (info, capa, status, scan; not health, which is Wi-Fi only).
@@ -14,7 +14,8 @@
 // OUT/raw and runs each print through PrintPipeline while the scan goes on; `process` does the same for raw
 // scans saved earlier. --metadata writes the scan's provenance (scanner model and firmware, scan time, dpi, colour,
 // side, pixel size) into each saved JPEG as EXIF/TIFF/XMP (ScanProvenance); the serial number only with
-// --metadata-serial.
+// --metadata-serial (saved copies drop a serial their raw carries unless it is given). A metadata write that
+// fails is reported and the page saved without it: it never stops a scan.
 
 import Foundation
 import os
@@ -30,7 +31,8 @@ let usage = """
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch] [--out DIR]
                                          [--metadata [--metadata-serial]] [--process [PIPELINE OPTIONS]]
-           phastphoto process [--sides picture|both|back|fast] [--out DIR] [--software-crop] [--metadata]
+           phastphoto process [--sides picture|both|back|fast] [--out DIR] [--software-crop]
+                              [--metadata [--metadata-serial]]
                               [PIPELINE OPTIONS]
                               RAW-FILE-OR-FOLDER...
            (--single-sided = --sides fast, --picture-only = --sides picture; default --sides both)
@@ -260,8 +262,9 @@ func describe(_ page: SpooledPage) -> String {
                                                    colorMode: settings.colorMode == .gray ? "gray" : "color",
                                                    software: "phastphoto") : nil
         let scannerInfo = OSAllocatedUnfairLock<ScannerInfo?>(initialState: nil)
-        if metadataSerial, watch {
-            print("note: --watch doesn't read the scanner's INFO, so the files carry no serial number or firmware")
+        if metadata, watch {
+            print("note: --watch doesn't read the scanner's INFO, so the files carry the model but no firmware"
+                  + (metadataSerial ? " or serial number" : ""))
         }
 
         let target = try await resolve(host: host, usb: usb)
@@ -273,30 +276,22 @@ func describe(_ page: SpooledPage) -> String {
         // separate task runs the pipeline, so the scan loop only ever writes a file.
         let queue = processing.map { pipelineSettings in
             ProcessingQueue(spool: spool, folder: PrintFolder(directory: out, mode: mode, settings: pipelineSettings,
-                                                              stamp: spool.stamp, provenance: provenance))
+                                                              stamp: spool.stamp, provenance: provenance,
+                                                              keepSerialNumber: metadataSerial))
         }
 
-        /// The page with its provenance written in (--metadata): an ImageIO metadata copy, no re-encode.
-        @Sendable func stamped(_ page: ScannedPage) throws -> ScannedPage {
-            guard var provenance else { return page }
-            if let info = scannerInfo.withLock({ $0 }) {
-                provenance.model = info.productName ?? provenance.model
-                provenance.firmwareVersion = info.firmwareVersion
-                if metadataSerial { provenance.serialNumber = info.serialNumber }
-            }
-            provenance.scannedAt = Date()
-            provenance.side = finalMode.relabelled(page.side) == .b ? "picture" : "back"
-            return ScannedPage(index: page.index, side: page.side, width: page.width, height: page.height,
-                               jpeg: try provenance.write(to: page.jpeg), stats: page.stats,
-                               hardwareCropped: page.hardwareCropped)
+        /// The page with its provenance written in (--metadata); never throws, so it can't stop the scan.
+        @Sendable func stamped(_ page: ScannedPage) -> ScannedPage {
+            ScanStamp.page(page, provenance: provenance, info: scannerInfo.withLock { $0 }, includeSerial: metadataSerial,
+                           mode: finalMode)
         }
 
         @Sendable func handle(_ page: ScannedPage) throws {
             if let queue {
-                print(describe(try queue.add(try stamped(page))))
+                print(describe(try queue.add(stamped(page))))
             } else {
                 guard finalMode.keeps(finalMode.relabelled(page.side)) else { return }
-                print(describe(try spool.write(try stamped(page))))
+                print(describe(try spool.write(stamped(page))))
             }
         }
 
@@ -359,8 +354,10 @@ func describe(_ page: SpooledPage) -> String {
         // Raws from scans with hardware crop (the default) are already cut to the paper. Older raws, or scans with
         // --no-hardware-crop, still have the backing: crop those in software.
         let softwareCrop = flag("--software-crop")
-        // Re-stamps what the raws carry (from `scan --metadata`) with the processed size and side.
-        let provenance = flag("--metadata") ? ScanProvenance(software: "phastphoto") : nil
+        // Raws stamped by `scan --metadata` always get their copies' size and side brought up to date; --metadata
+        // also stamps raws that carry nothing. --metadata-serial keeps a serial the raws carry.
+        let keepSerial = flag("--metadata-serial")
+        let provenance = flag("--metadata") || keepSerial ? ScanProvenance(software: "phastphoto") : nil
         let out = URL(filePath: try option("--out") ?? "processed", directoryHint: .isDirectory)
         let settings = try pipelineSettings()
         if let unknown = arguments.first(where: { $0.hasPrefix("--") }) {
@@ -373,7 +370,7 @@ func describe(_ page: SpooledPage) -> String {
         guard !prints.isEmpty else { throw UsageError(description: "no raw scans to process") }
         print("processing \(count(prints.count, "print")) (\(mode.rawValue) mode) into \(out.path)")
         let folder = PrintFolder(directory: out, mode: mode, settings: settings, stamp: RawSpool(directory: out).stamp,
-                                 provenance: provenance)
+                                 provenance: provenance, keepSerialNumber: keepSerial)
         for (index, item) in prints.enumerated() {
             do {
                 for page in try RawScanFiles.pages(of: item, index: index, mode: mode, hardwareCropped: !softwareCrop) {

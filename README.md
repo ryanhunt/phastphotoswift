@@ -119,12 +119,16 @@ try PhotoOrientation.setRotation(rotation.degrees, in: tagged).write(to: outputU
 ```
 
 Scan provenance is opt-in. `ScanProvenance` writes the scanner, firmware, scan time, resolution, colour, side
-and pixel size into a JPEG, PNG, TIFF or HEIC as standard tags (TIFF files lose the time zone offset and the comment) (TIFF `Make`/`Model`/`Software`/`DateTime`,
-EXIF `DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
-`aux:Firmware`), without re-encoding. It leaves EXIF `DateTimeOriginal` alone: for a print that is when the photo
-was taken. PDFs have no EXIF, so the same goes into the document information dictionary (`Subject`, `Creator`,
-`Producer`, `Keywords`, `CreationDate`), through PDFKit for an existing PDF (PDFKit on macOS 26 overwrites `Producer` and the dates) or as `CGContext` auxiliary info for
-one you draw. The serial number is written only if you set it, and never into PDFs.
+and pixel size into a JPEG, PNG or TIFF as standard tags (TIFF `Make`/`Model`/`Software`/`DateTime`, EXIF
+`DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
+`aux:Firmware`), without re-encoding. TIFF files lose the time zone offset and the comment; HEIC is refused,
+since ImageIO keeps almost none of the tags there. It leaves EXIF `DateTimeOriginal` alone: for a print that is
+when the photo was taken. `read(from:)` reads it back. PDFs have no EXIF, so the same goes into the document
+information dictionary (`Subject`, `Creator`, `Producer`, `Keywords`, `CreationDate`), through PDFKit for an
+existing PDF or as `CGContext` auxiliary info for one you draw. An existing PDF keeps its own `Subject` and
+`Creator`, and keywords are merged; PDFKit on macOS 26 overwrites `Producer` and the dates. The serial number is
+written only if you set it, never into PDFs, and `write(to:removingSerialNumber:)` strips one from copies you
+share.
 
 ```swift
 let info = try await session.info()
@@ -226,10 +230,13 @@ reported, the run carries on, and the exit status is 1. The first Vision call at
 minute while models load (`VisionWarmUp`). Release builds (`swift run -c release`) process prints many times
 faster than Debug.
 
-`--metadata` (on `scan`, and on `process` for raws scanned with it) writes `ScanProvenance` into every saved JPEG:
-raw scans get the scanner model and firmware, scan time, dpi, colour and side; processed copies keep that and get
-their own size. `--metadata-serial` adds the serial number (it identifies your scanner: leave it out of files you
-share). `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
+`scan --metadata` writes `ScanProvenance` into every saved JPEG: raw scans get the scanner model and firmware,
+scan time, dpi, colour and side (the pixels are the scanner's, but the files are no longer byte for byte what it
+sent). Processed copies of such raws keep that, with their own size and side, whether or not `process` is given
+`--metadata`; `process --metadata` also stamps raws that carry nothing. `--metadata-serial` adds the serial number
+(it identifies your scanner): processed copies drop a serial their raw carries unless `--metadata-serial` is given
+to that run too. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
+A page that can't be stamped is saved without it, with a note; it never stops a scan.
 
 ```bash
 swift run phastphoto scan --metadata --sides picture --process --out scans

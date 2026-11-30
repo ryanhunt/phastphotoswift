@@ -130,20 +130,22 @@ private func names(in folder: URL) -> [String] {
         #expect(log.lines.contains { $0.hasPrefix("print 2:") && $0.contains("duplicate of S_scan_001.jpg") })
     }
 
-    /// `--metadata`: a raw stamped by `scan --metadata` keeps its scanner and scan time through the pipeline
-    /// (crop, rotation, enhanced copy); the saved size and side are brought up to date. Without it nothing is added.
-    @Test(arguments: [true, false])
-    func provenanceFollowsTheRawScan(metadata: Bool) async throws {
+    /// A raw stamped by `scan --metadata` keeps its scanner, scan time and colour through the pipeline (crop,
+    /// rotation, enhanced copy), with or without `--metadata`; the saved size and side are always brought up to
+    /// date (the raw here says "back side" and 360 x 240). Its serial reaches the copies only with
+    /// `--metadata-serial`. The folder's provenance is the one `process --metadata` builds.
+    @Test(arguments: [(false, false), (true, false), (true, true), (false, true)])
+    func provenanceFollowsTheRawScan(metadata: Bool, keepSerial: Bool) async throws {
         let out = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: out) }
         let scannedAt = Date(timeIntervalSince1970: 1_795_994_100)
-        let raw = ScanProvenance(make: "Epson", model: "FF-680W", firmwareVersion: "18.60", scannedAt: scannedAt,
-                                 resolution: 300, colorMode: "color", side: "picture", software: "phastphoto")
+        let raw = ScanProvenance(make: "Epson", model: "FF-680W", firmwareVersion: "18.60", serialNumber: "TEST000000",
+                                 scannedAt: scannedAt, resolution: 50, colorMode: "color", side: "back", software: "phastphoto")
         let folder = PrintFolder(directory: out, mode: .fast,
                                  settings: PrintPipelineSettings(duplicates: .off, enhancement: EnhancementOptions()),
                                  analyzer: FakeAnalyzer(), stamp: "S",
-                                 provenance: metadata ? ScanProvenance(colorMode: "color", software: "phastphoto") : nil,
-                                 warmUp: false)
+                                 provenance: metadata ? ScanProvenance(software: "phastphoto") : nil,
+                                 keepSerialNumber: keepSerial, warmUp: false)
         await folder.add(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: try raw.write(to: try Scans.picture())))
         _ = await folder.finish()
 
@@ -152,21 +154,62 @@ private func names(in folder: URL) -> [String] {
             let source = try #require(CGImageSourceCreateWithData(saved as CFData, nil))
             let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
             let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-            let comment = exif[kCGImagePropertyExifUserComment] as? String
-            let read = ScanProvenance.read(from: saved)
-            #expect(read?.model == "FF-680W")  // carried by the pipeline either way
-            #expect(read?.scannedAt == scannedAt)
-            if metadata {
-                #expect(read?.firmwareVersion == "18.60")
-                let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
-                let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
-                #expect(width < 360)  // cropped
-                #expect((exif[kCGImagePropertyExifPixelXDimension] as? NSNumber)?.intValue == width)
-                #expect(comment?.contains("color, picture side, \(width) x \(height) px") == true)
-            } else {
-                #expect(comment?.contains("360 x 240 px") == true)  // the raw's line, untouched
-            }
+            let comment = exif[kCGImagePropertyExifUserComment] as? String ?? ""
+            let read = try #require(ScanProvenance.read(from: saved))
+            #expect(read.model == "FF-680W")
+            #expect(read.firmwareVersion == "18.60")
+            #expect(read.scannedAt == scannedAt)
+            #expect(read.resolution == 50)
+            #expect(read.serialNumber == (keepSerial ? "TEST000000" : nil))
+            #expect(String(decoding: saved, as: UTF8.self).contains("TEST000000") == keepSerial)
+            // the picture is rotated 90° (FakeAnalyzer): the comment gives the size as shown
+            let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+            let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+            #expect(width < 360)  // cropped
+            #expect(comment.contains("50 dpi, color, picture side, \(height) x \(width) px"), "\(comment)")
+            #expect(!comment.contains("back side") && !comment.contains("360 x 240"))
         }
+    }
+
+    /// Without --metadata, a raw that carries no provenance gets none added.
+    @Test func unstampedRawsStayUnstamped() async throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let folder = PrintFolder(directory: out, mode: .fast, settings: PrintPipelineSettings(duplicates: .off),
+                                 analyzer: FakeAnalyzer(), stamp: "S", warmUp: false)
+        await folder.add(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: try Scans.picture()))
+        _ = await folder.finish()
+        let saved = try Data(contentsOf: out.appending(path: "S_scan_001.jpg"))
+        #expect(ScanProvenance.read(from: saved) == nil)
+        let props = CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(saved as CFData, nil)!, 0, nil) as? [CFString: Any]
+        #expect((props?[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifUserComment] == nil)
+    }
+
+    /// The scan loop's stamp: sides labelled as the mode reads them, and a page that can't be stamped is kept as
+    /// sent (an error there would cancel the scan mid-page).
+    @Test func scanStampNeverFails() throws {
+        let provenance = ScanProvenance(make: "Epson", model: "FF-680W", resolution: 300, software: "phastphoto")
+        let now = Date(timeIntervalSince1970: 1_795_994_100)
+        let jpeg = try Scans.picture()
+        for (mode, side, expected) in [(SideMode.fast, ScanSide.a, "picture"), (.both, .a, "back"), (.both, .b, "picture"),
+                                       (.back, .a, "back")] {
+            let page = ScanStamp.page(ScannedPage(index: 0, side: side, width: 360, height: 240, jpeg: jpeg),
+                                      provenance: provenance, info: nil, includeSerial: false, mode: mode, now: now, log: { _ in })
+            #expect(page.side == side)
+            let read = try #require(ScanProvenance.read(from: page.jpeg))
+            #expect(read.scannedAt == now)
+            #expect(read.model == "FF-680W")
+            let exif = CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(page.jpeg as CFData, nil)!, 0, nil)
+                .flatMap { ($0 as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any] }
+            #expect((exif?[kCGImagePropertyExifUserComment] as? String)?.contains("\(expected) side") == true)
+        }
+        let log = Log()
+        let broken = ScannedPage(index: 4, side: .b, width: 1, height: 1, jpeg: Data("not a jpeg".utf8), hardwareCropped: true)
+        let kept = ScanStamp.page(broken, provenance: provenance, info: nil, includeSerial: false, mode: .both, log: log.append)
+        #expect(kept == broken)
+        #expect(log.lines == ["note: page 5 saved without scan metadata: \(describe(PhotoMetadataError.unreadableImage))"])
+        #expect(ScanStamp.page(ScannedPage(index: 0, side: .b, width: 1, height: 1, jpeg: jpeg), provenance: nil, info: nil,
+                               includeSerial: false, mode: .both).jpeg == jpeg)  // no --metadata: untouched
     }
 
     /// A print that can't be processed is reported and counted; the next one still is processed. Nothing is

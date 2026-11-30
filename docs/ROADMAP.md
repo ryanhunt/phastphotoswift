@@ -268,14 +268,20 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
   `exiftool` once by hand.
 
 **4.5 Scan provenance** (`PhastPhotoImaging/ScanProvenance.swift`, `ScanProvenancePDF.swift`; not in ffscan).
-- Opt-in. Images: TIFF `Make`, `Model`, `Software`, `DateTime`, resolution; EXIF `DateTimeDigitized`,
-  `OffsetTime(Digitized)`, `PixelX/YDimension`, `UserComment` (one readable line), `BodySerialNumber` only when
-  set; XMP `xmp:CreatorTool`, `xmp:CreateDate`, `aux:Firmware`. Never `DateTimeOriginal` (the photo's own date).
-  Metadata copy through ImageIO, no re-encode; JPEG and PNG tested.
-- PDF: document info `Subject` (the summary), `Creator` (scanner), `Producer` (software), `Keywords`,
-  `CreationDate`/`ModDate`, via PDFKit or `kCGPDFContext*` keys. No serial. The package itself makes no PDFs.
-- CLI: `scan --metadata [--metadata-serial]` stamps raws in the scan loop (model and firmware from `INFO`);
-  `PrintFolder` re-stamps saved copies with their own size and side, keeping what the raw carried.
+- Opt-in. Images: TIFF `Make`, `Model`, `Software`, `DateTime` (filled by ImageIO from `xmp:ModifyDate`),
+  resolution; EXIF `DateTimeDigitized`, `OffsetTime(Digitized)`, `PixelX/YDimension`, `UserComment` (one ASCII
+  line, size as shown), `BodySerialNumber` only when set; XMP `xmp:CreatorTool`, `xmp:CreateDate`,
+  `xmp:ModifyDate`, `aux:Firmware`. Never `DateTimeOriginal` (the photo's own date). Metadata copy through
+  ImageIO, no re-encode; JPEG, PNG and TIFF tested (TIFF loses offsets and the comment), HEIC refused. The file's
+  orientation is restated, or ImageIO drops Software and DateTime from a patch without Make, Model or resolution.
+- `read(from:)`: colour from the image's colour model; the date only with its offset; any dpi but 72.
+- PDF: document info `Subject` (the summary), `Creator` (scanner), `Producer` (software), `Keywords` (one string),
+  `CreationDate`/`ModDate`, via PDFKit or `kCGPDFContext*` keys; an existing Subject and Creator win, keywords are
+  merged. No serial. The package itself makes no PDFs.
+- CLI: `scan --metadata [--metadata-serial]` stamps raws in the scan loop (model and firmware from `INFO`); a
+  failed stamp is a note, never a scan error. `PrintFolder` re-stamps copies of raws that carry provenance (or all
+  copies with `--metadata`) with their own size and side, and strips a carried serial unless `--metadata-serial`.
+- Reviewed (Fable, 30 Nov 2026); not yet run against a scanner with `--metadata`.
 
 ## Phase 5: duplicates (`PhastPhotoImaging/Duplicates.swift`)
 
