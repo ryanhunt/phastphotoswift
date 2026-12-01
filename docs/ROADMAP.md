@@ -281,6 +281,10 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
 - CLI: `scan --metadata [--metadata-serial]` stamps raws in the scan loop (model and firmware from `INFO`); a
   failed stamp is a note, never a scan error. `PrintFolder` re-stamps copies of raws that carry provenance (or all
   copies with `--metadata`) with their own size and side, and strips a carried serial unless `--metadata-serial`.
+- A PNG's own photo date (`DateTimeOriginal`, `photoshop:DateCreated`) is restated: ImageIO's PNG copy dropped it.
+  Removing a serial from a TIFF re-encodes it losslessly: a TIFF copy kept the tag whatever it was given.
+  (Found checking scansnipswift #47's `photoshop:DateCreated` fix, which does not apply here: DateCreated stays
+  ISO 8601 in every order.)
 - Reviewed (Fable, 30 Nov 2026); not yet run against a scanner with `--metadata`.
 
 ## Phase 5: duplicates (`PhastPhotoImaging/Duplicates.swift`)
