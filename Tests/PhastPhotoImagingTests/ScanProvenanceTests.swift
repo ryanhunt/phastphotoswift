@@ -256,6 +256,36 @@ import UniformTypeIdentifiers
         #expect(attributes[PDFDocumentAttribute.titleAttribute] == nil)
     }
 
+    /// A PNG merge copy dropped EXIF DateTimeOriginal and XMP photoshop:DateCreated (the photo's own date) even
+    /// though the patch never touched them; JPEG and TIFF kept them. Stamping must leave the date as it was.
+    @Test(arguments: [UTType.jpeg, .png, .tiff], [false, true])
+    func keepsThePhotosDate(type: UTType, removingSerial: Bool) throws {
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, RGBImage(width: 40, height: 30, fill: RGB(9, 99, 199)).cgImage(), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        var withSerial = Self.full
+        withSerial.serialNumber = "TEST000000"
+        // The date written into a file with no tags yet, or into one already stamped with a serial to remove.
+        let photo = try PhotoMetadata.write(PhotoMetadata(description: "Kids", date: "1986-07-04"),
+                                            to: removingSerial ? try withSerial.write(to: out as Data) : out as Data)
+        for stamped in [try ScanProvenance(side: "back").write(to: photo, removingSerialNumber: removingSerial),
+                        try Self.full.write(to: photo, removingSerialNumber: removingSerial)] {
+            #expect(try PhotoMetadata.read(from: stamped).date == "1986-07-04")
+            let xmp = try #require(CGImageSourceCopyMetadataAtIndex(CGImageSourceCreateWithData(stamped as CFData, nil)!, 0, nil))
+            let created = CGImageMetadataCopyStringValueWithPath(xmp, nil, "photoshop:DateCreated" as CFString) as String?
+            #expect(created?.hasPrefix("1986-07-04") == true, "\(created ?? "nil")")
+            if removingSerial {
+                #expect(Self.exif(stamped)[kCGImagePropertyExifBodySerialNumber] == nil)
+                #expect(!String(decoding: stamped, as: UTF8.self).contains("TEST000000"))
+                #expect(try RGBImage.decode(stamped).pixels == RGBImage.decode(photo).pixels)  // TIFF: re-encoded losslessly
+                // keeps what its input had (a PNG may have lost Model to PhotoMetadata's write on iOS)
+                #expect(Self.tiffDict(stamped)[kCGImagePropertyTIFFModel] as? String == Self.tiffDict(photo)[kCGImagePropertyTIFFModel] as? String
+                        || Self.tiffDict(stamped)[kCGImagePropertyTIFFModel] as? String == "FF-680W")
+            }
+        }
+    }
+
     @Test func rejectsNonImages() {
         #expect(throws: PhotoMetadataError.unreadableImage) { try Self.full.write(to: Data("not an image".utf8)) }
     }

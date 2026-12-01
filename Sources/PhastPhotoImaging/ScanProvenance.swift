@@ -34,7 +34,13 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// byte for byte what the scanner sent.
 ///
 /// Formats: JPEG and PNG keep everything. ImageIO's TIFF writer drops `OffsetTime*` and `UserComment` (the rest
-/// is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset. HEIC and other
+/// is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset. A PNG's own photo
+/// date (EXIF `DateTimeOriginal`, XMP `photoshop:DateCreated`) is restated, since ImageIO's PNG copy dropped it.
+/// Removing a serial number from a TIFF re-encodes it (lossless, pixels unchanged; the compression may change):
+/// ImageIO's TIFF copy kept the EXIF tag whatever metadata it was given. JPEG and PNG are never re-encoded.
+/// ImageIO's PNG metadata copies are lossy in places beyond this type: after a ``PhotoMetadata`` write to a PNG,
+/// iOS had dropped TIFF `Model` and macOS an EXIF `BodySerialNumber` (macOS and iOS 27.2). JPEG is the reliable
+/// format for metadata. HEIC and other
 /// formats are refused (``ScanProvenanceError/unsupportedFormat(_:)``): ImageIO keeps almost none of the tags.
 /// `UserComment` is ASCII, so the summary is transliterated (`ü` → `u`).
 ///
@@ -135,7 +141,10 @@ public struct ScanProvenance: Equatable, Sendable {
         // Removing a tag needs the whole metadata (a merge can only add), so start from a copy of it then.
         let patch: CGMutableImageMetadata = dropSerial ? CGImageMetadataCreateMutableCopy(existing!)! : CGImageMetadataCreateMutable()
         if dropSerial { CGImageMetadataRemoveTagWithPath(patch, nil, "exifEX:BodySerialNumber" as CFString) }
-        guard !isEmpty else { return try Self.rewrite(source, patch, merge: false) }
+        guard !isEmpty else {
+            Self.restatePhotoDate(of: source, existing: existing, into: patch)
+            return try Self.rewrite(source, patch, merge: false)
+        }
         func set(_ path: String, _ value: String?) {
             guard let value, !value.isEmpty else { return }
             CGImageMetadataSetValueWithPath(patch, nil, path as CFString, value as CFString)
@@ -171,14 +180,41 @@ public struct ScanProvenance: Equatable, Sendable {
         // ImageIO drops TIFF tags such as Software and DateTime from a patch with no Make, Model or resolution
         // unless the orientation comes along (as for PhotoMetadata's ImageDescription): restate the file's own.
         set("tiff:Orientation", String(orientation))
+        Self.restatePhotoDate(of: source, existing: existing, into: patch)
         return try Self.rewrite(source, patch, merge: !dropSerial)
     }
 
-    /// Copies the image without re-encoding: `patch` merged into the file's metadata, or replacing it.
+    /// Puts the file's own photo date back into `patch`: a PNG copy dropped EXIF `DateTimeOriginal` (with
+    /// `OffsetTimeOriginal`) and its XMP twin `photoshop:DateCreated` even from a patch that never touched them
+    /// (macOS 27.2). `DateTimeOriginal` goes first: setting it rewrites `photoshop:DateCreated` in EXIF's format.
+    static func restatePhotoDate(of source: CGImageSource, existing: CGImageMetadata?, into patch: CGMutableImageMetadata) {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        for key in [kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifOffsetTimeOriginal] {
+            // by property, not by XMP path: exif:DateTimeOriginal set by path was dropped from a JPEG
+            if let value = exif[key] as? String, !value.isEmpty {
+                CGImageMetadataSetValueMatchingImageProperty(patch, kCGImagePropertyExifDictionary, key, value as CFString)
+            }
+        }
+        if let created = existing.flatMap({ CGImageMetadataCopyStringValueWithPath($0, nil, "photoshop:DateCreated" as CFString) }) {
+            CGImageMetadataSetValueWithPath(patch, nil, "photoshop:DateCreated" as CFString, created)
+        }
+    }
+
+    /// Copies the image without re-encoding: `patch` merged into the file's metadata, or replacing it. A TIFF
+    /// replacing its metadata is re-encoded (losslessly) with `patch`: its copy keeps EXIF tags the new metadata
+    /// leaves out.
     static func rewrite(_ source: CGImageSource, _ patch: CGImageMetadata, merge: Bool) throws -> Data {
         if merge { return try PhotoMetadata.rewrite(source, merging: patch) }
         guard let type = CGImageSourceGetType(source) else { throw PhotoMetadataError.unreadableImage }
         let out = NSMutableData()
+        if type as String == UTType.tiff.identifier {
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else { throw PhotoMetadataError.writeFailed }
+            CGImageDestinationAddImageAndMetadata(destination, image, patch, nil)
+            guard CGImageDestinationFinalize(destination) else { throw PhotoMetadataError.writeFailed }
+            return out as Data
+        }
         guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil),
               CGImageDestinationCopyImageSource(destination, source, [kCGImageDestinationMetadata: patch] as CFDictionary, nil) else {
             throw PhotoMetadataError.writeFailed
