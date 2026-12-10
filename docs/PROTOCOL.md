@@ -1,7 +1,8 @@
 > Copied from [ffscan](https://github.com/eg7eg7/ffscan/blob/a041a3fe018ef1d40f6bec3f0a4209da132d0b7e/docs/PROTOCOL.md)
 > (MIT, © 2026 ffscan contributors) at commit `a041a3f`. "ffscan" below refers to the Python original;
-> this package follows the same protocol and supports the FF-680W only. Keep local additions in clearly marked
-> notes so upstream changes can be merged.
+> this package follows the same protocol. It has been tested on the FF-680W only; it also accepts the other ESC/I-2
+> models SANE lists, untested (see [Other ESC/I-2 models](#other-esci-2-models-local-note-untested)). Keep local
+> additions in clearly marked notes so upstream changes can be merged.
 
 # FF-680W network protocol
 
@@ -9,6 +10,8 @@ How ffscan talks to an **Epson FastFoto FF-680W** over Wi-Fi. Everything here wa
 interoperability analysis of Epson's own macOS software (Epson Scan 2), then confirmed against a real scanner.
 It should also apply, with small differences, to other Epson scanners that use ESC/I-2, such as the
 FastFoto FF-640 and the DS series.
+
+> Local note: SANE's epsonds backend, which lists the ESC/I-2 models it drives, does not list the FF-640.
 
 > Addresses below use the documentation range `192.0.2.0/24`; serial numbers are replaced with `X0AB000000`.
 
@@ -202,6 +205,33 @@ then the body).
 - **A cancel** (`CAN ` between `IMG ` polls) stops a stack within a page, with no jam.
 - Measured at 600 dpi: each side's data arrives in ~0.3 s of transfer, against ~4.5 s over Wi-Fi. A print then
   takes ~6.5 s, the scanner's own speed, for one side or both.
+
+## Other ESC/I-2 models (local note, untested)
+
+`ScannerModel.all` lists 82 Epson models that SANE's epsonds backend drives with the same ESC/I-2 commands
+(sane-backends `doc/descriptions/epsonds.desc` and the model table in `backend/epsonds.c`, master, read 11 Dec 2026):
+WorkForce DS and ES document scanners, RapidReceipt RR scanners, some all-in-ones, and the FF-680W. This package
+accepts them all. **Only the FF-680W has been tried.** What SANE's code says about the others:
+
+- **Discovery is the same.** epsonds browses Bonjour `_scanner._tcp`, keeps instances named "EPSON…", and looks the
+  TXT `mdl` up in its model list. Its network code uses the same "IS" packets on TCP 1865.
+- **`#PRD` is the model name**, except on all-in-ones, which report `PID` and their USB product ID: `PID 1135` for
+  the ET-2700 and L4150 Series, which share that ID. Bonjour's `mdl` is the name people know (`ET-2700 Series`).
+- **`#BSZ`:** epsonds asks the DS-70, DS-80W, ES-50, ES-55R, ES-60W and ES-65WR for 256 KiB blocks
+  (`#BSZi0262144`), every other model for 1 MiB. `ScannerSession` lowers the block size to
+  `ScannerModel.maximumBlockSize` (also 256 KiB for the ES-60WW and ES-60WB, which share the ES-60W's USB ID).
+- **Upside-down second side:** epsonds turns the back side of duplex scans (side B here) 180° for the DS-1610,
+  DS-1630 and DS-1660W. This package leaves the pages as they come (`ScannerModel.backSideUpsideDown`).
+- **Colour:** epsonds sets a colour matrix for some model families. This package doesn't; the FF-680W needs none.
+- **Flatbed-only all-in-ones** list no `#ADF` in `INFO`. This package scans from the feeder only, so the session
+  throws `noDocumentFeeder` before `PARA`.
+- **USB:** the product IDs are in `ScannerModel`; epsonds leaves the interface and endpoints to SANE's USB layer.
+  On a Mac `USBTransport` claims the first vendor-specific interface (class `0xFF`), else interface 0, and reads the
+  bulk and interrupt endpoints from its descriptors. The iPad driver matches interface 0 of the listed product IDs
+  (`idProductArray`) and reads its bulk endpoints from the descriptors. An all-in-one whose scanner is not on
+  interface 0 is not matched on an iPad.
+- `ScanSettings`' resolutions, feeder width and `#ADF` flags are the FF-680W's. Another model's `CAPA` says what it
+  takes.
 
 ## SNMP (scanner health)
 

@@ -1,5 +1,6 @@
 // The PhastPhoto USB driver extension: claims interface 0 of the Epson FastFoto FF-680W (VID 0x04B8,
-// PID 0x016B) and does bulk transfers for the app through PhastPhotoUSBUserClient. See README.md.
+// PID 0x016B), or of another ESC/I-2 model listed in Info.plist (untested), and does bulk transfers for the app
+// through PhastPhotoUSBUserClient. See README.md.
 
 #ifndef PhastPhotoUSBDriver_h
 #define PhastPhotoUSBDriver_h

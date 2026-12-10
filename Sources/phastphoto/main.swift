@@ -11,7 +11,9 @@
 //
 // `button` prints what the scanner's buttons send on USB (raw packets and what ScanButtonEvent makes of them) until
 // Ctrl-C: the check for docs/PLAN.md 13.1. It sends the scanner nothing.
-// Without --host the scanner is found with Bonjour (FF-680W only). PHASTPHOTO_HOST sets a default host.
+// Without --host the scanner is found with Bonjour (the Epson ESC/I-2 models in ScannerModel.all; `discover --all`
+// lists every scanner). Only the FF-680W has been tested: with another model the commands print a note saying so.
+// PHASTPHOTO_HOST sets a default host.
 // --usb talks to a scanner on this Mac's USB instead (info, capa, status, scan; not health, which is Wi-Fi only).
 // The serial number is hidden unless --show-serial is given. `health` reads firmware, roller kit wear and
 // other values over SNMP (Wi-Fi only), hiding the serial, address and MAC unless --show-identifiers. `scan --process` saves the untouched scans in
@@ -95,10 +97,15 @@ func resolve(host: String?, usb: Bool = false) async throws -> Target {
             print("found a scanner by probing")
             return Target(host: host, scanner: nil)
         }
-        throw UsageError(description: "no FF-680W found on the network; is it on and on the same Wi-Fi? (or pass --host)")
+        throw UsageError(description: "no Epson ESC/I-2 scanner found on the network; is it on and on the same Wi-Fi? (or pass --host)")
     }
     print("found \(scanner.name)")
     return Target(host: nil, scanner: scanner)
+}
+
+/// Says so when the connected model hasn't been tested with this package.
+func noteIfUntested(_ session: ScannerSession) async {
+    if let notice = await session.model?.untestedNotice { print("note: \(notice)") }
 }
 
 func printFields(_ fields: ESCI2Fields) {
@@ -176,11 +183,11 @@ func describe(_ page: SpooledPage) -> String {
     switch command {
     case "discover":
         let all = flag("--all")
-        print("browsing \(ScannerDiscovery.serviceType) for 3 s\(all ? " (all models)" : " (FF-680W only)")...")
+        print("browsing \(ScannerDiscovery.serviceType) for 3 s\(all ? " (all models)" : " (Epson ESC/I-2 models)")...")
         let found = try await withThrowingTaskGroup(of: [DiscoveredScanner].self) { group in
             group.addTask {
                 var latest: [DiscoveredScanner] = []
-                for try await list in ScannerDiscovery.scanners(filter: all ? .all : .ff680w) { latest = list }
+                for try await list in ScannerDiscovery.scanners(filter: all ? .all : .supported) { latest = list }
                 return latest
             }
             group.addTask { try await Task.sleep(for: .seconds(3)); return [] }
@@ -190,7 +197,8 @@ func describe(_ page: SpooledPage) -> String {
         }
         if found.isEmpty { print("none found") }
         for scanner in found {
-            print("\(scanner.name)  model=\(scanner.model ?? "?")  available=\(scanner.isAvailable.map(String.init) ?? "?")")
+            let tested = scanner.knownModel.map { $0.isTested ? "" : " (untested)" } ?? " (not an ESC/I-2 model this package knows)"
+            print("\(scanner.name)  model=\(scanner.model ?? "?")\(tested)  available=\(scanner.isAvailable.map(String.init) ?? "?")")
         }
 
     case "health":
@@ -228,6 +236,7 @@ func describe(_ page: SpooledPage) -> String {
         if let session {
             try await session.open()
             _ = try await session.info()
+            await noteIfUntested(session)
         } else {
             try await transport.open()
         }
@@ -264,6 +273,7 @@ func describe(_ page: SpooledPage) -> String {
         let showSerial = flag("--show-serial")
         let target = try await resolve(host: host, usb: usb)
         try await ScannerSession.withSession(transport: target.makeTransport()) { session in
+            await noteIfUntested(session)
             switch command {
             case "info":
                 for (key, value) in try await session.info().displayFields(showSerial: showSerial) { print("\(key): \(value)") }
@@ -309,18 +319,23 @@ func describe(_ page: SpooledPage) -> String {
         let metadataSerial = flag("--metadata-serial")
         let metadata = flag("--metadata") || metadataSerial
         try settings.validate()
-        // Model and firmware come from the session's INFO (a scan without --watch); a watch opens its own sessions.
-        let provenance = metadata ? ScanProvenance(make: "Epson", model: ScannerSession.supportedModel,
+        // Model and firmware come from the scanner's INFO: the scan's own session, or for --watch (which opens a session
+        // per stack) one read before the watch starts.
+        let provenance = metadata ? ScanProvenance(make: "Epson",
                                                    resolution: settings.resolution,
                                                    colorMode: settings.colorMode == .gray ? "gray" : "color",
                                                    software: "phastphoto") : nil
         let scannerInfo = OSAllocatedUnfairLock<ScannerInfo?>(initialState: nil)
-        if metadata, watch {
-            print("note: --watch doesn't read the scanner's INFO, so the files carry the model but no firmware"
-                  + (metadataSerial ? " or serial number" : ""))
-        }
 
         let target = try await resolve(host: host, usb: usb)
+        if metadata, watch {
+            if let info = try? await ScannerSession.withSession(transport: target.makeTransport(), { try await $0.info() }) {
+                scannerInfo.withLock { $0 = info }
+            } else {
+                print("note: couldn't read the scanner's INFO before the watch, so the files carry no model or firmware"
+                      + (metadataSerial ? " or serial number" : ""))
+            }
+        }
         let spool = StackedSpool(RawSpool(directory: processing == nil ? out : out.appending(path: "raw"), mode: mode))
         let finalSettings = settings
         let finalMode = mode
@@ -382,6 +397,7 @@ func describe(_ page: SpooledPage) -> String {
         } else {
             let task = Task {
                 try await ScannerSession.withSession(transport: target.makeTransport()) { session in
+                    await noteIfUntested(session)
                     if metadata {
                         let info = try await session.info()  // cached by open(): no extra exchange
                         scannerInfo.withLock { $0 = info }

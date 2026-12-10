@@ -5,8 +5,38 @@
 #include "PhastPhotoUSBDriver.h"
 #include "PhastPhotoUSBProtocol.h"
 
+// The FF-680W's bulk endpoints, used when the interface's descriptors don't name a bulk pair.
 static constexpr uint8_t kBulkOut = 0x01;
 static constexpr uint8_t kBulkIn = 0x82;
+
+// The first bulk OUT and bulk IN endpoints in the interface's descriptors. The FF-680W's are 0x01 and 0x82; other
+// ESC/I-2 models (matched by the second personality, untested) may use others. Leaves out and in unchanged unless
+// both are found.
+static void findBulkEndpoints(IOUSBHostInterface *interface, uint8_t *out, uint8_t *in)
+{
+    const IOUSBConfigurationDescriptor *configuration = interface->CopyConfigurationDescriptor();
+    if (!configuration) return;
+    const IOUSBInterfaceDescriptor *descriptor = interface->GetInterfaceDescriptor(configuration);
+    uint8_t foundOut = 0, foundIn = 0;
+    if (descriptor) {
+        const IOUSBDescriptorHeader *current = reinterpret_cast<const IOUSBDescriptorHeader *>(descriptor);
+        const IOUSBEndpointDescriptor *endpoint;
+        while ((endpoint = IOUSBGetNextEndpointDescriptor(configuration, descriptor, current))) {
+            current = reinterpret_cast<const IOUSBDescriptorHeader *>(endpoint);
+            if (IOUSBGetEndpointType(endpoint) != kIOUSBEndpointTypeBulk) continue;
+            if (IOUSBGetEndpointDirection(endpoint) == kIOUSBEndpointDirectionIn) {
+                if (!foundIn) foundIn = endpoint->bEndpointAddress;
+            } else if (!foundOut) {
+                foundOut = endpoint->bEndpointAddress;
+            }
+        }
+    }
+    IOUSBHostFreeDescriptor(configuration);
+    if (foundOut && foundIn) {
+        *out = foundOut;
+        *in = foundIn;
+    }
+}
 
 struct PhastPhotoUSBDriver_IVars {
     IOUSBHostInterface *interface = nullptr;
@@ -76,8 +106,10 @@ kern_return_t IMPL(PhastPhotoUSBDriver, Start)
         return ret;
     }
     ivars->opened = true;
-    if ((ret = ivars->interface->CopyPipe(kBulkOut, &ivars->outPipe)) != kIOReturnSuccess ||
-        (ret = ivars->interface->CopyPipe(kBulkIn, &ivars->inPipe)) != kIOReturnSuccess ||
+    uint8_t bulkOut = kBulkOut, bulkIn = kBulkIn;
+    findBulkEndpoints(ivars->interface, &bulkOut, &bulkIn);
+    if ((ret = ivars->interface->CopyPipe(bulkOut, &ivars->outPipe)) != kIOReturnSuccess ||
+        (ret = ivars->interface->CopyPipe(bulkIn, &ivars->inPipe)) != kIOReturnSuccess ||
         // InOut, not Out: the driver fills this buffer itself. On iPadOS an Out buffer is mapped read-only into
         // the driver, and the first copy into it crashed (SIGBUS, iPad Pro M1). Reads need no buffer here: the
         // controller writes into the caller's memory.

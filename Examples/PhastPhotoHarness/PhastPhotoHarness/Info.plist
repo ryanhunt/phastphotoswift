@@ -29,7 +29,7 @@
 		<string>_scanner._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Finds and talks to your Epson FastFoto FF-680W scanner on the local network.</string>
+	<string>Finds and talks to your Epson scanner on the local network.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>

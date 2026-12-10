@@ -250,6 +250,62 @@ struct UnreachableTransport: ScannerTransport {
         #expect(await scanner.commands == ["INFO", "FIN "])
     }
 
+    /// The other ESC/I-2 models in `ScannerModel.all` are accepted (untested on hardware), and the session says which.
+    @Test func acceptsAnotherListedModel() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.infoBody = Data("#ADFTYPEFEED#PRDh006DS-530".utf8) + Data([0, 0]) }
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
+            let model = try #require(await session.model)
+            #expect(model.name == "DS-530" && !model.isTested)
+        }
+        #expect(await scanner.commands == ["INFO", "FIN "])
+    }
+
+    @Test func aNamedModelStillLimitsTheSession() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.infoBody = Data("#ADFTYPEFEED#PRDh006DS-530".utf8) + Data([0, 0]) }
+        await #expect(throws: ScannerError.self) {
+            try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner), requiredModel: "FF-680W") { _ in }
+        }
+        #expect(ScannerSession.ModelRequirement.exactly("FF-680W").accepts("FF-680W"))
+        #expect(!ScannerSession.ModelRequirement.listed.accepts(nil))
+        #expect(ScannerSession.ModelRequirement.unchecked.accepts(nil))
+    }
+
+    /// An all-in-one with only a flatbed is accepted for queries, but a scan stops before `PARA`.
+    @Test func noFeederNoScan() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.infoBody = Data("#PRDh008PID 1135".utf8) }
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
+            #expect(await session.model?.name == "ET-2700 Series")
+            await #expect {
+                try await session.scan(ScanSettings()) { _ in }
+            } throws: { error in
+                guard case ScannerError.noDocumentFeeder("PID 1135") = error else { return false }
+                return true
+            }
+        }
+        #expect(await scanner.commands == ["INFO", "FIN "])
+    }
+
+    /// SANE asks the small portable scanners for 256 KiB blocks: the session lowers `#BSZ` for them.
+    @Test(arguments: [("ES-50", 262_144), ("FF-680W", 1_048_576)])
+    func blockSizeFollowsTheModel(model: String, blockSize: Int) async throws {
+        let scanner = SimulatedScanner()
+        let prd = Data("#ADFTYPEFEED#PRDh\(String(format: "%03X", model.utf8.count))\(model)".utf8)
+        await scanner.configure {
+            $0.infoBody = prd + Data(repeating: 0, count: (4 - model.utf8.count % 4) % 4)
+        }
+        await scanner.load(prints: [.placeholder(seed: 1)])
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
+            #expect(await session.model?.name == model)
+            try await session.scan(ScanSettings()) { _ in }
+        }
+        let parameters = try #require(await scanner.parameterBlocks.first)
+        let fields = ESCI2Fields(parsing: parameters)
+        #expect(fields.first("BSZ")?.first?.integerValue == blockSize)
+    }
+
     @Test func infoIsReadOnceWhenChecked() async throws {
         let scanner = SimulatedScanner()
         try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
@@ -266,15 +322,19 @@ struct UnreachableTransport: ScannerTransport {
                           txtRecord: model.map { ["mdl": $0] } ?? [:])
     }
 
-    @Test func listsOnlyTheFF680WByDefault() {
+    @Test func listsTheKnownESCI2ModelsByDefault() {
         let ff = scanner("EPSON FF-680W", model: "FF-680W")
         let other = scanner("EPSON ES-400", model: "ES-400")
+        let unlisted = scanner("EPSON DS-780N", model: "DS-780N")
         let noTXT = scanner("EPSON FF-680W", model: nil)
         let notEpson = scanner("Example Printer", model: "MFP-100")
-        let all = [ff, other, noTXT, notEpson]
+        let all = [ff, other, unlisted, noTXT, notEpson]
+        #expect(all.filter(ScannerDiscovery.ModelFilter.supported.matches) == [ff, other])
         #expect(all.filter(ScannerDiscovery.ModelFilter.ff680w.matches) == [ff])
-        #expect(all.filter(ScannerDiscovery.ModelFilter.epson.matches) == [ff, other, noTXT])
+        #expect(all.filter(ScannerDiscovery.ModelFilter.epson.matches) == [ff, other, unlisted, noTXT])
         #expect(all.filter(ScannerDiscovery.ModelFilter.all.matches) == all)
+        #expect(other.knownModel?.name == "ES-400" && other.knownModel?.isTested == false)
+        #expect(unlisted.knownModel == nil && noTXT.knownModel == nil)
     }
 
     @Test func localNetworkRefusalIsItsOwnError() {

@@ -18,8 +18,10 @@ the app ships this driver, the user turns it on in Settings, and `USBTransport` 
 
 ## What it does
 
-`PhastPhotoUSBDriver` matches interface 0 of the scanner (VID `0x04B8` = 1208, PID `0x016B` = 363), opens it,
-and takes the bulk pipes `0x01` (out) and `0x82` (in). `PhastPhotoUSBUserClient` is the app's connection, with
+`PhastPhotoUSBDriver` matches interface 0 of the scanner (VID `0x04B8` = 1208, PID `0x016B` = 363; a second
+personality, `PhastPhotoUSBDriverESCI2`, matches interface 0 of the other ESC/I-2 models in `ScannerModel.all` with
+`idProductArray`, **untested**), opens it, and takes the first bulk OUT and IN pipes its descriptors name (`0x01`
+and `0x82` on the FF-680W, also the fallback). `PhastPhotoUSBUserClient` is the app's connection, with
 three calls defined in `Sources/CPhastPhotoDriverKit/include/PhastPhotoUSBProtocol.h`:
 
 | Selector | In | Out |
