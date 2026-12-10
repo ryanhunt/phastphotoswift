@@ -15,6 +15,9 @@ xcuserdata/
 *.heic
 scans/
 
+# Epson's artwork, extracted from the user's own installed copy (Tools/extract-ff680w-drawing.swift)
+EpsonArtwork/
+
 # Private notes
 NOTES.local.md
 .env

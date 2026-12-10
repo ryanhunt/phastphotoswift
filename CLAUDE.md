@@ -26,6 +26,7 @@ swift run phastphoto scan --dpi 300 --out scans [--process]
 swift run phastphoto process --sides picture --out reprocessed scans/raw   # no scanner needed
 xcodebuild -project Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj -scheme PhastPhotoHarness \
   -destination 'generic/platform=iOS Simulator' build   # iOS test app; `xcodegen generate` there after adding files
+swift Tools/extract-ff680w-drawing.swift [--out EpsonArtwork]   # FF-680W line drawing from the installed Epson manual
 ```
 
 ## Layout
@@ -42,6 +43,7 @@ xcodebuild -project Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj -sche
 | `Sources/phastphoto` | Developer CLI: `main.swift` (arguments, commands), `PrintFolder.swift` (`PrintFolder` saves pipeline results, `ProcessingQueue` for `scan --process`, `RawScanFiles` pairs saved raw scans); tested by `Tests/phastphotoTests` |
 | `Examples/PhastPhotoHarness` | SwiftUI iOS/iPadOS app for roadmap 1.1's device checks (discovery and permission, info/status, scan → pipeline, time and peak memory per print, synthetic sample). XcodeGen `project.yml`; the generated project is committed; team unset (`Config/Local.xcconfig`, git-ignored) |
 | `Sources/PhastPhotoTesting` | The `PhastPhotoTesting` product, for apps' tests and ours: `SimulatedScanner` (in-memory ESC/I-2 scanner that enforces the reply rules; extend it when hardware teaches a new one), `SimulatedTransport`, `SimulatedPrint` with `load(prints:)`. `Tests/PhastPhotoTestingTests` uses only the public API. `ISTestServer` (loopback "IS" server) is in `Tests/PhastPhotoScannerTests/NetworkTransportTests.swift` |
+| `Tools/extract-ff680w-drawing.swift` | Script, not in the package: reads the user's installed Epson User's Guide (CGPDFScanner) and writes the scanner's front drawing without callouts as PDF, SVG and PNG. Epson's artwork: the script holds none, its output goes to git-ignored `EpsonArtwork/`; never commit it |
 
 Imaging code works on synthetic images in tests; per-pixel loops are ~200x slower in Debug, so keep test images
 small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresholds without real scans
