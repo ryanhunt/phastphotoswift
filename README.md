@@ -1,302 +1,127 @@
 # phastphotoswift
 
-Open-source Swift packages for the Epson FastFoto FF-680W photo scanner on iOS, iPadOS and macOS: discovery and
-scanning over Wi-Fi (and USB on the Mac or an M-series iPad), then on-device processing of the scans: auto-crop and straighten,
-blank-back detection, reading the backs of prints, auto-rotation, duplicate detection, enhancement and photo
-metadata. It is a Swift port of [eg7eg7/ffscan](https://github.com/eg7eg7/ffscan) (Python, MIT), which worked
-out the scanner's network protocol.
+Swift packages for the Epson **FastFoto FF-680W** photo scanner. Use them in iOS, iPadOS and macOS apps.
 
-This is a library, not an app: it has no UI. Apps add it as a Swift package and build their own interface on top.
+The packages have no user interface. Your app supplies the interface. They are a Swift port of
+[eg7eg7/ffscan](https://github.com/eg7eg7/ffscan) (Python, MIT), which found the network protocol of the scanner.
 
-> **Status: early, first hardware results in.** On a real FF-680W (firmware 18.60, November 2026): single-sided
-> and duplex scans over Wi-Fi from a Mac and over USB from an M1 iPad Pro, each print cut to its paper by the
-> scanner (A4, receipts, 6×4 prints), and a first run of the processing on four 6×4 prints: blank backs skipped, a
-> handwritten word read from a back, upside-down and sideways prints turned; and the scanner's health report over
-> SNMP (firmware, roller kit wear, lifetime counts, jams, double feeds, timers, clock, network details). Since then:
-> USB from a Mac (600 dpi, a 27-sheet stack, cancel, recovery after a killed session, unplugging), USB from an iPad
-> (600 dpi, recovery after a killed app, unplugging) and an iPhone over Wi-Fi at 300 and 600 dpi. Not yet tried:
-> duplicate detection or enhancement judged on real scans. Everything is also tested
-> against a simulated scanner, a loopback server and synthetic images. The supported scanner is the **FastFoto
-> FF-680W**, the model the protocol was established on. See [docs/ROADMAP.md](docs/ROADMAP.md) for what is
-> verified and [docs/PLAN.md](docs/PLAN.md) for what comes next.
+## What the packages do
+
+- Find the scanner on the local network.
+- Scan prints over Wi-Fi, or over USB on a Mac or an M-series iPad. Each print is cut to its paper.
+- Process the scans on the device: crop and straighten, skip blank backs, read the writing on the back of a print,
+  turn the picture upright, find duplicates, make an enhanced copy, and write photo metadata.
+- Read the health report of the scanner: firmware, roller wear, counts, jams and timers.
+- Write scan information into the files (optional).
+- Test your app without a scanner.
+
+## Status
+
+This is version 0.5. Until version 1.0, a minor version (for example 0.6) can change the API.
+
+The only supported scanner is the **FastFoto FF-680W** (tested with firmware 18.60).
+
+| Path | Tested on a real scanner |
+|---|---|
+| Wi-Fi from a Mac | Yes: one side and two sides |
+| Wi-Fi from an iPhone | Yes: 300 and 600 dpi |
+| USB from a Mac | Yes: 600 dpi, a stack of 27 prints, cancel, recovery, unplugging |
+| USB from an iPad (M-series) | Yes: 600 dpi, recovery, unplugging |
+| Processing | A first run on four prints. Duplicates and enhancement are not yet judged on real scans |
+| Scanner health (Wi-Fi) | Yes |
+| Scan button (USB, Mac only) | No. The code is from a public report, and tests on a scanner showed no button presses. Do not use it yet |
+
+The [roadmap](docs/ROADMAP.md) shows what is tested, and the [plan](docs/PLAN.md) shows what is next.
 
 ## Packages
 
-| Product | What it does |
+| Product | Use it to |
 |---|---|
-| `PhastPhotoProtocol` | Wire formats only, no I/O: "IS" packets, ESC/I-2 tokens and commands, `ScanSettings` → `PARA` block, `INFO`/`STAT` parsing, the JPEG height fix, SNMP v1 messages and `ScannerHealth`. |
-| `PhastPhotoScanner` | The client: discovery (`ScannerDiscovery` over Bonjour, `SubnetProbe` fallback), transports (`NetworkTransport` for Wi-Fi, `USBTransport` on macOS and, through a driver extension the app ships, on M-series iPads; `ScannerConnection.automatic()` to pick one), `ScannerSession` for queries and scans, `RawSpool` to write pages to disk as they arrive, `PrintAssembler` to pair each picture with its back, `ScannerWatch` to scan each stack as it is loaded, `ScannerHealthReader` for firmware and roller wear over SNMP. |
-| `PhastPhotoImaging` | Image processing, no Vision: `AutoCrop` (find, straighten and crop the print), `InkFraction` (blank backs), `BackText` (keep handwriting, drop lab codes; dates), `PenInk` (a lone word written in pen is kept), `Duplicates`/`DuplicateIndex`, enhancement (`removingRedEye`, `restoredFaded`, `autoEnhanced`, `adjusted`, `RGBImage.enhancedCopy`), `PhotoMetadata` and `PhotoOrientation` (lossless), `ScanProvenance` (opt-in scanner, scan time, dpi and size in EXIF/TIFF/XMP or PDF document info), `FastFotoImport`. |
-| `PhastPhotoVision` | Apple Vision: `BackReader` (OCR of print backs), `BackPolicy` (which backs to keep), `AutoRotation` (faces, then scene), `EyeFinder` (for red-eye), `VisionWarmUp`. |
-| `PhastPhotoPipeline` | `PrintPipeline`: runs each print through ffscan's order (back text, crop, blank-back and fast-mode checks, duplicates, enhanced copy, rotation, metadata) and returns the files to save. Vision sits behind `PrintAnalyzer`, so tests and apps can inject results. |
-| `phastphoto` | A small macOS command-line tool for checking the library against a real scanner. |
+| `PhastPhotoScanner` | Find the scanner, scan over Wi-Fi or USB, and read its health report. |
+| `PhastPhotoProtocol` | Make and read the messages of the scanner. It has no network or USB code. |
+| `PhastPhotoImaging` | Process scans without Vision: crop, blank backs, duplicates, enhancement, metadata. |
+| `PhastPhotoVision` | Read the backs of prints and turn pictures upright with Apple Vision. |
+| `PhastPhotoPipeline` | Do all the processing steps for each print, in the correct order. |
+| `PhastPhotoTesting` | Test your app without a scanner. A simulated FF-680W for your test target. |
+| `phastphoto` | Test the packages with a real scanner. A command-line tool for the Mac. |
 
-Requires iOS 16 / macOS 13 or later and Swift 6.
+## Requirements
+
+- iOS 16, iPadOS 16 or macOS 13, or a later version.
+- Swift 6.
+- For USB on an iPad: an iPad with an M-series chip. Your app must include the driver extension in
+  [Drivers/PhastPhotoUSBDriver](Drivers/PhastPhotoUSBDriver/README.md). USB on an iPhone is not possible.
+- No third-party dependencies.
 
 ## Install
 
+Add the package to `Package.swift`:
+
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", from: "0.5.0"),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.0")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "PhastPhotoScanner", package: "phastphotoswift")]),
 ]
 ```
 
-### Local network access
+Use `.upToNextMinor`. It gets 0.5 fixes only. A plain `from:` also gets 0.6, which can change the API.
 
-- **iOS/iPadOS:** add to the app's Info.plist `NSLocalNetworkUsageDescription` (why you need the scanner) and
-  `NSBonjourServices` containing `_scanner._tcp`. The first browse shows the permission prompt.
-- **macOS (sandboxed):** enable the `com.apple.security.network.client` entitlement, and
-  `com.apple.security.device.usb` for USB.
-- **USB on iPadOS** (M-series iPads only; not iPhone): the app ships the driver extension in
-  [Drivers/PhastPhotoUSBDriver](Drivers/PhastPhotoUSBDriver/README.md), with the
-  `com.apple.developer.driverkit.communicates-with-drivers` entitlement, and the user turns the driver on in
-  Settings > General > Drivers. Checked on an iPad Pro (M1): scans at about five times the Wi-Fi speed.
+### Permissions
 
-## Usage
+- **iOS and iPadOS:** add `NSLocalNetworkUsageDescription` to the Info.plist of the app (say why you need the
+  scanner), and add `_scanner._tcp` to `NSBonjourServices`. The first search shows the permission prompt.
+- **macOS (sandboxed):** turn on the `com.apple.security.network.client` entitlement. For USB, also turn on
+  `com.apple.security.device.usb`.
+- **USB on an iPad:** include the driver extension, with the
+  `com.apple.developer.driverkit.communicates-with-drivers` entitlement. The user turns the driver on in
+  Settings > General > Drivers.
+
+## Quick start
 
 ```swift
 import PhastPhotoScanner
 
-guard let scanner = try await ScannerDiscovery.firstScanner() else { return }   // Bonjour, ~3 s
+guard let scanner = try await ScannerDiscovery.firstScanner() else { return }   // Bonjour, about 3 s
 try await ScannerSession.withSession(transport: NetworkTransport(endpoint: scanner.endpoint)) { session in
-    print(try await session.info().productName ?? "?")       // "FF-680W"
-
     let status = try await session.status()
     guard status.isReady else { print(status); return }       // "feeder empty", "paper jam", ...
 
-    // ffscan's defaults (300 dpi, deskew, double-feed detection), both sides of each print
+    // 300 dpi, both sides of each print. Each page goes to disk as it arrives.
     let settings = ScanSettings.photoDefaults.with(sideMode: .both)
-    // Each page is written to disk inside the scan loop, so whole JPEGs never pile up in memory.
     for try await page in session.spooledPages(settings, to: RawSpool(directory: folder, mode: .both)) {
         print(page.name, page.width, page.height)   // side B is the picture when prints load face up
     }
 }
 ```
 
-Processing each print as it arrives, the way ffscan does:
+For USB, use `USBTransport()` as the transport, or let `ScannerConnection.automatic()` select one. The
+[developer guide](docs/DEVELOPER-GUIDE.md#usage) shows the processing pipeline and the other parts.
 
-```swift
-import PhastPhotoImaging
-import PhastPhotoPipeline
-import PhastPhotoScanner
+Three rules prevent most problems:
 
-let pipeline = PrintPipeline(settings: PrintPipelineSettings(
-    enhancement: EnhancementOptions(),                    // also make an enhanced copy
-    metadata: PhotoMetadata(album: "Summer 1974")))
-var assembler = PrintAssembler(mode: .picture)            // pairs each picture with its back
-for try await page in session.pages(ScanSettings.photoDefaults.with(sideMode: .picture)) {
-    for item in assembler.add(page) {
-        let result = try await pipeline.process(item)     // back text, crop, rotation, metadata, ...
-        for side in result.saved {                        // skipped sides: result.picture?.skipReason
-            let name = "print_\(item.index + 1)\(side.side == .a ? "_back" : "").jpg"
-            try side.jpeg.write(to: folder.appendingPathComponent(name))
-        }
-    }
-}
-```
+1. Let each session end. `withSession` does this. A Wi-Fi session that does not end keeps the scanner locked until
+   you switch the scanner off and on.
+2. Do not stop in the middle of a page. Stop with `stopAfterCurrentPrint()`.
+3. On iOS, keep the app in the foreground while it scans.
 
-Give `PrintPipeline` a `findDuplicate` closure (for example `DuplicateIndex.findDuplicate(ofJPEG:in:)` over the
-pictures already saved) to flag or skip prints scanned before. Nothing is written to disk by the pipeline.
+## Before you publish your app
 
-Or use the parts directly (no scanner needed):
+1. For USB on an iPad, ask Apple for the DriverKit USB Transport entitlement for vendor ID `0x04B8` (Epson). Apple
+   can ask for permission from Epson. See the [driver notes](Drivers/PhastPhotoUSBDriver/README.md).
+2. Write a clear reason in `NSLocalNetworkUsageDescription`.
+3. Include the text of the [LICENSE](LICENSE) file in your app. It has the copyright line of ffscan.
 
-```swift
-import PhastPhotoImaging
-import PhastPhotoVision
+## Documentation
 
-let raw = try Data(contentsOf: url)
-let cropped = try AutoCrop.cropJPEG(raw)          // a scan with backing (no hardware crop): straightened, cropped
-let picture = try RGBImage.decode(cropped.jpeg)
-let rotation = await AutoRotation.rotation(of: picture)               // faces, then scene; .decided
-let eyes = try await EyeFinder.findEyes(in: picture).map(\.position)
-let enhanced = try RGBImage.enhancedCopy(of: cropped.jpeg, eyes: eyes)
-let metadata = PhotoMetadata(title: "Beach", date: "1974")
-let tagged = try PhotoMetadata.write(metadata, to: enhanced.data)     // lossless: no re-encode
-try PhotoOrientation.setRotation(rotation.degrees, in: tagged).write(to: outputURL)
-```
-
-Scan provenance is opt-in. `ScanProvenance` writes the scanner, firmware, scan time, resolution, colour, side
-and pixel size into a JPEG, PNG or TIFF as standard tags (TIFF `Make`/`Model`/`Software`/`DateTime`, EXIF
-`DateTimeDigitized` with its offset, `PixelX/YDimension`, resolution, a readable `UserComment`, XMP
-`aux:Firmware`), without re-encoding. TIFF files lose the time zone offset and the comment; HEIC is refused,
-since ImageIO keeps almost none of the tags there. It leaves EXIF `DateTimeOriginal` alone: for a print that is
-when the photo was taken. `read(from:)` reads it back. PDFs have no EXIF, so the same goes into the document
-information dictionary (`Subject`, `Creator`, `Producer`, `Keywords`, `CreationDate`), through PDFKit for an
-existing PDF or as `CGContext` auxiliary info for one you draw. An existing PDF keeps its own `Subject` and
-`Creator`, and keywords are merged; PDFKit on macOS 26 overwrites `Producer` and the dates. The serial number is
-written only if you set it, never into PDFs, and `write(to:removingSerialNumber:)` strips one from copies you
-share.
-
-```swift
-let info = try await session.info()
-let provenance = ScanProvenance(make: "Epson", model: info.productName, firmwareVersion: info.firmwareVersion,
-                                scannedAt: Date(), resolution: 600, colorMode: "color", side: "picture",
-                                software: "MyApp 1.0")
-let stamped = try provenance.write(to: page.jpeg)                 // image: metadata copy, no re-encode
-let pdf = try provenance.writePDF(to: pdfData, title: "Box 3")    // PDF: document info
-```
-
-Things worth knowing (details in [docs/PROTOCOL.md](docs/PROTOCOL.md)):
-
-- **Hand pages off quickly.** The scanner stalls while a `scan(_:onPage:)` handler runs; do cropping and
-  uploads on another task. `pages(_:)` doesn't stall the scanner but keeps every page in memory until you read it
-  (~5.8 MB per 600 dpi side), so prefer `spooledPages(_:to:)`.
-- **One thing at a time.** A session runs one exchange at a time: queries during a scan throw `sessionBusy`.
-  `stopAfterCurrentPrint()` stops cleanly after the print that is feeding; `close()` cancels a running scan
-  (`CAN `) before `FIN `.
-- **Stay in the foreground on iOS.** A scan that stops polling mid-page jams the scanner, and an unreleased
-  session keeps it locked: keep the app active while scanning.
-- **One session per stack.** `withSession` always sends `FIN` and unlocks. A Wi-Fi session that is never
-  released keeps the scanner locked until it is switched off and on.
-- **Sides.** Duplex scans send side A (facing down) then side B (facing up) for each print. A single-sided scan
-  reads only side A, so load prints face down to get only the pictures, with about half the data.
-- **Pages are cut to the paper.** With hardware crop (`ScanSettings.hardwareCrop`, on by default) the scanner
-  stops at the end of each print and trims each side to it; such pages have `hardwareCropped` set, and
-  `PrintPipeline` does not crop them again. Without it, firmware 18.60 returns 36 in pages with the grey backing
-  (and a stack stops after one print); crop those with `AutoCrop`.
-- **FF-680W only.** Discovery lists only FF-680W scanners by default, and `open()` checks the model in `INFO`.
-
-### Scanner health
-
-`ScannerHealthReader` reads the scanner's own report over SNMP (Wi-Fi only): firmware versions, the roller
-assembly kit's count against its life (200,000 sheets on the FF-680W), lifetime counts (sheets, single-sided,
-double-sided, paper jams, double feeds: the numbers on Epson Scan 2 Utility's Counter tab), the sleep and
-power-off timers, the scanner's clock, uptime and network details. It needs no session and never takes the
-scanner's lock, so an app can show it while another app holds the scanner, even during a scan, and reading it
-doesn't wake a sleeping scanner. It only reads:
-nothing can change a setting.
-
-```swift
-let health = try await ScannerHealthReader(scanner: scanner).read()      // or ScannerHealthReader(host:)
-print(health.firmware?.package ?? "?")                                     // "18.60.SP14P2.FY17"
-if let kit = health.rollerKit, let left = kit.remainingFraction {
-    print("roller kit: \(kit.used ?? 0) of \(kit.life ?? 0) sheets, \(Int(left * 100))% left, due: \(kit.isDue)")
-}
-print(health.counts?.doubleFeeds ?? 0, health.power?.sleepMinutes ?? 0)     // 21, 10
-```
-
-Counts are of sheets: a duplex print counts once. A few values whose meaning isn't established are in
-`health.unlabelled`, keyed by OID. The serial number, IPv4 address and MAC address are
-personal: `displayFields()` redacts them unless asked. SNMP may be off, or its community changed, in the
-scanner's Web Config; the reader then times out.
-
-### Command-line tool
-
-```bash
-swift run phastphoto discover
-```
-
-```bash
-swift run phastphoto status
-```
-
-```bash
-swift run phastphoto scan --dpi 600 --deskew --double-feed 1 --sides picture --out scans
-```
-
-```bash
-swift run phastphoto scan --watch --out scans
-```
-
-Add `--process` to run each print through `PrintPipeline` while the scan goes on: the untouched scans go to
-`scans/raw`, the kept pictures and backs to `scans`, enhanced copies to `scans/Enhanced`. Processing runs in its
-own task, so the scanner never waits for it:
-
-```bash
-swift run phastphoto scan --sides picture --process --enhance --album "Summer 1974" --out scans
-```
-
-`process` does the same for raw scans saved earlier, for example to try different settings without scanning
-again:
-
-```bash
-swift run phastphoto process --sides picture --no-rotate --out reprocessed scans/raw
-```
-
-Scans use hardware crop by default: the scanner stops at the end of each print and cuts each side to the paper
-(on firmware 18.60 it otherwise ignores the end of the paper and returns 36 in pages). `scan --no-hardware-crop`
-turns it off, and `scan --length INCHES` sets the longest print (default 36). `process` assumes raws from such
-scans; give it `--software-crop` for raws that still have the grey backing around the print.
-
-Pipeline options: `--no-crop`, `--keep-blank-backs`, `--duplicates flag|skip|off` (default `flag`), `--enhance`,
-`--no-rotate`, and metadata `--album`, `--title`, `--description`, `--place`, `--date YYYY[-MM[-DD]]`,
-`--people "A, B"`, `--tags "X, Y"`. Raw scans keep `RawSpool`'s names (`<stamp>_scan_007_back.jpg`), which is
-how `process` pairs a back with its picture; any other JPEG is processed as a picture of its own. Each print's
-result is printed (saved files, skipped sides and why, back text, rotation, duplicates); a print that fails is
-reported, the run carries on, and the exit status is 1. The first Vision call at a new path can take about a
-minute while models load (`VisionWarmUp`). Release builds (`swift run -c release`) process prints many times
-faster than Debug.
-
-`scan --metadata` writes `ScanProvenance` into every saved JPEG: raw scans get the scanner model and firmware,
-scan time, dpi, colour and side (the pixels are the scanner's, but the files are no longer byte for byte what it
-sent). Processed copies of such raws keep that, with their own size and side, whether or not `process` is given
-`--metadata`; `process --metadata` also stamps raws that carry nothing. `--metadata-serial` adds the serial number
-(it identifies your scanner): processed copies drop a serial their raw carries unless `--metadata-serial` is given
-to that run too. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
-A page that can't be stamped is saved without it, with a note; it never stops a scan.
-
-```bash
-swift run phastphoto scan --metadata --sides picture --process --out scans
-```
-
-`health` prints the scanner's health report (`--show-identifiers` to include the serial, address and MAC):
-
-```bash
-swift run phastphoto health
-```
-
-Pass `--usb` to use a scanner plugged into the Mac instead of Wi-Fi (`info`, `capa`, `status` and `scan`; `health`
-is Wi-Fi only):
-
-```bash
-swift run phastphoto --usb status
-```
-
-Pass `--host <address>` (or set `PHASTPHOTO_HOST`) to skip Bonjour. `info` hides the serial number unless you
-pass `--show-serial`; `discover --all` lists every Bonjour scanner, not only FF-680Ws.
-
-### iOS test app
-
-[`Examples/PhastPhotoHarness`](Examples/PhastPhotoHarness) is a minimal SwiftUI app for running roadmap 1.1's
-device checks on a real iPhone or iPad, where the CLI can't go. It depends on this package by path and shows,
-with no polish: discovery and the local network permission outcome (including
-`DiscoveryError.localNetworkDenied`), `info` and `status`, a scan of the loaded stack (`RawSpool` →
-`PrintAssembler` → `PrintPipeline` with the real `VisionAnalyzer`), and each print's result: saved files, skip
-reasons, back text, rotation, duplicates, the cropped image, and the metadata read back from the file (IPTC
-beside XMP). The screen stays on while it scans or processes.
-
-1. Copy `Examples/PhastPhotoHarness/Config/Local.xcconfig.example` to `Local.xcconfig` (git-ignored) and set
-   your team and a throwaway bundle ID there. The committed project leaves the team unset: don't pick one in
-   Xcode's Signing pane, which edits the project.
-2. Open `Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj` and run it on the device. The scheme runs a
-   **Release** build, because the imaging loops are about 200 times slower in Debug; the app shows which build it
-   is.
-3. Tap **Find scanners**: the first browse shows the local network prompt. Try allowing and refusing it (refusal
-   should show "local network access denied"; Settings > Privacy & Security > Local Network turns it back on).
-4. **Info**, **Status** (feeder empty, loaded, cover open), then **Scan the loaded stack** at 300 and 600 dpi.
-   **Stop after this print** stops cleanly; **Cancel now** is the hard cancel, to see whether it jams.
-5. Each print logs its time and peak memory (`phys_footprint`, sampled every 5 ms) to the screen and to
-   `timings.csv`. Raw scans, results, `timings.csv` and `harness-log.txt` are in the app's Documents folder:
-   open it in Files or copy it to a Mac from the device's Files tab in Finder, and reprocess raw scans there with
-   `phastphoto process` to compare Mac and device Vision results.
-
-**Process sample** runs the same spool-and-pipeline path on a synthetic print and back at the chosen resolution
-(two lines of "handwriting" for OCR, a slight tilt for the crop); **Same sample again** should be flagged as a
-duplicate. Use it in the simulator, where discovery finds nothing and Vision's face and scene results are fake
-(its OCR did read the sample's back on iOS 26.0), and on a device to measure processing without a scanner. After changing `project.yml` or adding a source file, run `xcodegen generate`
-there.
-
-**USB on an M-series iPad.** The **PhastPhotoHarnessUSB** scheme builds the same app with the USB driver from
-[Drivers/PhastPhotoUSBDriver](Drivers/PhastPhotoUSBDriver/README.md) embedded, and adds a Wi-Fi/USB switch at the
-top. It needs a paid team (DriverKit) and `HARNESS_USB_BUNDLE_ID` in `Local.xcconfig`; an App ID that already has
-the DriverKit capability (such as the USB test host's) saves registering a new one. Build it from Xcode or with
-`xcodebuild -scheme PhastPhotoHarnessUSB -allowProvisioningUpdates` (either creates the DriverKit profiles), install
-it, turn the driver on in Settings > General > Drivers, plug the scanner in, choose **USB** and tap **Check**. If it
-says "No scanner on USB", check the cable first: an iPad case can stop it going all the way in. The plain **PhastPhotoHarness** scheme stays Wi-Fi only and builds
-with any team.
+| Document | Contents |
+|---|---|
+| [Developer guide](docs/DEVELOPER-GUIDE.md) | The full API, the command-line tool, the test app and the tests. Written for developers and AI coding agents. |
+| [Roadmap](docs/ROADMAP.md) | What is ported from ffscan and what is tested on hardware. |
+| [Plan](docs/PLAN.md) | What is next. |
+| [Protocol notes](docs/PROTOCOL.md) | The messages of the scanner, from ffscan and from hardware. |
+| [iPad driver](Drivers/PhastPhotoUSBDriver/README.md) | How to build, sign and turn on the USB driver extension. |
 
 ## Development
 
@@ -304,18 +129,16 @@ with any team.
 swift build && swift test
 ```
 
-```bash
-xcodebuild -scheme PhastPhoto-Package -destination 'generic/platform=iOS Simulator' build
-```
-
-CI runs the macOS tests, the tests on an iPhone simulator, an iOS device build and the DriverKit driver build.
-The tests need no scanner: `SimulatedScanner` plays back the FF-680W's replies, a loopback "IS" server
-exercises the Wi-Fi transport and subnet probe, and fake pipes exercise USB framing. Imaging tests use synthetic
-images built in code (ffscan's own test scans, ported). Protocol fixtures are real scanner replies from ffscan
-with the serial replaced.
+The tests do not need a scanner. To test with a real scanner, use the `phastphoto` tool. The test app for iPhone and
+iPad is in `Examples/PhastPhotoHarness`. The [developer guide](docs/DEVELOPER-GUIDE.md#development) tells you how to
+use them.
 
 ## Credits and licence
 
-MIT, see [LICENSE](LICENSE). The protocol work, the scanner facts in [docs/PROTOCOL.md](docs/PROTOCOL.md) and
-the logic this port follows come from [ffscan](https://github.com/eg7eg7/ffscan) by the ffscan contributors,
-also MIT. Not affiliated with or endorsed by Epson; FastFoto is a trademark of Seiko Epson Corporation.
+The licence is MIT. Read [LICENSE](LICENSE).
+
+The protocol work, the scanner facts in [docs/PROTOCOL.md](docs/PROTOCOL.md) and the logic of this port come from
+[ffscan](https://github.com/eg7eg7/ffscan) by the ffscan contributors. ffscan also has the MIT licence.
+
+This project is not affiliated with Epson, and Epson does not endorse it. FastFoto is a trademark of Seiko Epson
+Corporation.

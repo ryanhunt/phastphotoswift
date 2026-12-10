@@ -35,6 +35,51 @@ import UniformTypeIdentifiers
         #expect(ScanProvenance(model: "FF-680W").scannerDescription == "FF-680W")
     }
 
+    @Test func sheetPageAndStoredSizeInTheSummary() {
+        var provenance = ScanProvenance(model: "FF-680W", side: "back", pixelWidth: 1800, pixelHeight: 1200,
+                                        sheetNumber: 2, pageNumber: 3)
+        #expect(provenance.summary() == "Scanned on FF-680W, back side, sheet 2, page 3, 1800 x 1200 px")
+        #expect(provenance.summary(width: 10, height: 20).hasSuffix("page 3, 10 x 20 px"))  // the image's own size wins
+        provenance.firmwareVersion = ""
+        provenance.software = ""
+        #expect(provenance.summary() == "Scanned on FF-680W, back side, sheet 2, page 3, 1800 x 1200 px")
+    }
+
+    @Test func emptyTextsAndFlagsAloneAreEmpty() throws {
+        #expect(ScanProvenance(make: "", software: "", marksScanAsOriginal: true).isEmpty)
+        #expect(!ScanProvenance(pageNumber: 1).isEmpty)
+        let jpeg = try syntheticJPEG()
+        #expect(try ScanProvenance(make: "", timeZone: Self.sydney).write(to: jpeg) == jpeg)
+    }
+
+    /// Off by default (a print's photo date is when it was taken); on, the scan time is the photo date, in ISO 8601
+    /// in XMP, unless the file has a photo date already.
+    @Test func marksScanAsOriginalOnlyWhenAskedAndOnlyWithoutAPhotoDate() throws {
+        var provenance = Self.full
+        provenance.marksScanAsOriginal = true
+        let written = try provenance.write(to: try syntheticJPEG())
+        #expect(Self.exif(written)[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:11:30 10:15:00")
+        #expect(Self.exif(written)[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+11:00")
+        let xmp = CGImageSourceCopyMetadataAtIndex(CGImageSourceCreateWithData(written as CFData, nil)!, 0, nil)!
+        #expect(CGImageMetadataCopyStringValueWithPath(xmp, nil, "photoshop:DateCreated" as CFString) as String?
+                == "2026-11-30T10:15:00+11:00")
+
+        let dated = try syntheticJPEG(properties: [kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "1984:06:01 12:00:00"]])
+        #expect(Self.exif(try provenance.write(to: dated))[kCGImagePropertyExifDateTimeOriginal] as? String == "1984:06:01 12:00:00")
+    }
+
+    @Test func addImageEncodesRawPixelsWithTheTags() throws {
+        let image = RGBImage(width: 30, height: 20) { x, y in RGB(UInt8(x * 8), UInt8(y * 12), 90) }
+        let out = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil)!
+        Self.full.addImage(image.cgImage(), to: destination, properties: [kCGImagePropertyOrientation: 6])
+        #expect(CGImageDestinationFinalize(destination))
+        #expect(Self.tiffDict(out as Data)[kCGImagePropertyTIFFModel] as? String == "FF-680W")
+        #expect((Self.properties(out as Data)[kCGImagePropertyOrientation] as? NSNumber)?.intValue == 6)
+        #expect((Self.exif(out as Data)[kCGImagePropertyExifUserComment] as? String)?.contains("20 x 30 px") == true)  // as shown
+        #expect(Self.exif(out as Data)[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:11:30 10:15:00")
+    }
+
     @Test func jpegTagsRoundTrip() throws {
         let original = try syntheticJPEG(width: 48, height: 32)
         let written = try Self.full.write(to: original)

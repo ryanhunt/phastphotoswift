@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import PhastPhotoTesting
 import Testing
 
 @testable import PhastPhotoScanner
@@ -34,14 +35,24 @@ final class GreetingServer: Sendable {
     }
 
     func stop() { listener.cancel() }
+
+    /// Stops and returns once the listener has let go of its port, so a test can use the port as one nothing
+    /// listens on without sleeping and hoping.
+    func stopAndWait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { state in
+                if case .cancelled = state { continuation.resume() }
+            }
+            listener.cancel()
+        }
+    }
 }
 
 /// A port nothing listens on.
 private func closedPort() async throws -> UInt16 {
     let server = try GreetingServer(greeting: Data())
     let port = try await server.start()
-    server.stop()
-    try await Task.sleep(for: .milliseconds(100))
+    await server.stopAndWait()
     return port
 }
 

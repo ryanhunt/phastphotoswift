@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (and humans) working on phastphotoswift: Swift packages for the Epson FastFoto
 FF-680W scanner, ported from the Python project [ffscan](https://github.com/eg7eg7/ffscan). It is a
-library for iOS, iPadOS and macOS apps, with no UI. Read README.md for the API and docs/PROTOCOL.md before
+library for iOS, iPadOS and macOS apps, with no UI. Read docs/DEVELOPER-GUIDE.md for the API (README.md is the short overview, in Simple Technical English) and docs/PROTOCOL.md before
 touching scanner code; docs/ROADMAP.md lists what is ported and what is next.
 
 ## Ground rules
@@ -21,17 +21,19 @@ touching scanner code; docs/ROADMAP.md lists what is ported and what is next.
 swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme PhastPhoto-Package -destination 'generic/platform=iOS Simulator' build
 swift run phastphoto discover|info|capa|status  # against a real scanner on the network
+swift run phastphoto --usb button [--session | --status] [--seconds N]   # print the scanner's button packets (Mac, USB)
 swift run phastphoto scan --dpi 300 --out scans [--process]
 swift run phastphoto process --sides picture --out reprocessed scans/raw   # no scanner needed
 xcodebuild -project Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj -scheme PhastPhotoHarness \
   -destination 'generic/platform=iOS Simulator' build   # iOS test app; `xcodegen generate` there after adding files
+swift Tools/extract-ff680w-drawing.swift [--out EpsonArtwork]   # FF-680W line drawing from the installed Epson manual
 ```
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `Sources/PhastPhotoProtocol` | Pure wire formats, no I/O: `ISPacket`, `ScannerHello`, `ESCI2` tokens/parameters/commands/reply header, `ScanSettings` (+ `photoDefaults`, length limit), `SideMode`/`ScanSide`, `ScannerInfo`/`ScannerStatus` (+ friendly text), `JPEGHeight`; `SNMP` (v1 Get/GetNext in BER), `ScannerHealth` + `EpsonMIB` (OIDs) |
+| `Sources/PhastPhotoProtocol` | Pure wire formats, no I/O: `ISPacket`, `ScannerHello`, `ESCI2` tokens/parameters/commands/reply header, `ScanSettings` (+ `photoDefaults`, length limit), `SideMode`/`ScanSide`, `ScannerInfo`/`ScannerStatus` (+ friendly text), `JPEGHeight`, `ScanButtonEvent` (USB button packets, not confirmed on hardware: one run saw none); `SNMP` (v1 Get/GetNext in BER), `ScannerHealth` + `EpsonMIB` (OIDs) |
 | `Sources/PhastPhotoScanner` | `ScannerTransport` protocol; `NetworkTransport` (Network.framework), `USBTransport` (macOS: IOUSBHost; iPadOS: `DriverKitPipes` through the driver extension; both behind a fakeable pipes protocol), `ScannerConnection` (pick a transport); `ScannerDiscovery` (Bonjour, FF-680W filter), `SubnetProbe`; `ScannerSession` (actor: serialised exchanges, model check, scan loop, graceful stop); `RawSpool`, `PrintAssembler`, `ScannerWatch`; `ScannerHealthReader` (SNMP over UDP, `SNMPClient`, no lock) |
 | `Sources/PhastPhotoImaging` | No Vision. `RGBImage` (R,G,B bytes, stored orientation, ICC kept) and `JPEGWriting` (derived JPEGs keep metadata); crop: `PhotoBox` → `PhotoQuad` → `AutoCrop` (+ `CropSampling`); `InkFraction`; `BackText`, `PenInk` (lone words in pen, not in ffscan); `Duplicates`/`DuplicateIndex` (Pillow-compatible Lanczos in `DuplicatesResample`); `Enhance`/`EnhancedCopy` (Pillow arithmetic by hand); `PhotoMetadata`, `PhotoOrientation` (lossless); `FastFotoImport` |
 | `Sources/PhastPhotoVision` | Apple Vision, depends on Imaging: `BackReader`, `BackPolicy`, `AutoRotation`, `EyeFinder`, `VisionSupport` (timeouts, `VisionWarmUp`). Pure decision functions are separate from Vision calls so they can be unit tested |
@@ -40,7 +42,8 @@ xcodebuild -project Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj -sche
 | `Drivers/PhastPhotoUSBDriver` | DriverKit driver extension (C++, `.iig`) apps embed for USB on M-series iPads, and `TestHost`, an iPad app that embeds it for on-device checks; `project.yml` (XcodeGen). Signing in a git-ignored `Config/Local.xcconfig` (paid team). Worked on an iPad Pro M1 |
 | `Sources/phastphoto` | Developer CLI: `main.swift` (arguments, commands), `PrintFolder.swift` (`PrintFolder` saves pipeline results, `ProcessingQueue` for `scan --process`, `RawScanFiles` pairs saved raw scans); tested by `Tests/phastphotoTests` |
 | `Examples/PhastPhotoHarness` | SwiftUI iOS/iPadOS app for roadmap 1.1's device checks (discovery and permission, info/status, scan → pipeline, time and peak memory per print, synthetic sample). XcodeGen `project.yml`; the generated project is committed; team unset (`Config/Local.xcconfig`, git-ignored) |
-| `Tests/PhastPhotoScannerTests/SimulatedScanner.swift` | In-memory ESC/I-2 scanner that enforces the reply rules; `ISTestServer` (loopback "IS" server) is in `NetworkTransportTests.swift` |
+| `Sources/PhastPhotoTesting` | The `PhastPhotoTesting` product, for apps' tests and ours: `SimulatedScanner` (in-memory ESC/I-2 scanner that enforces the reply rules; extend it when hardware teaches a new one), `SimulatedTransport`, `SimulatedPrint` with `load(prints:)`. `Tests/PhastPhotoTestingTests` uses only the public API. `ISTestServer` (loopback "IS" server) is in `Tests/PhastPhotoScannerTests/NetworkTransportTests.swift` |
+| `Tools/extract-ff680w-drawing.swift` | Script, not in the package: reads the user's installed Epson User's Guide (CGPDFScanner) and writes the scanner's front drawing without callouts as PDF, SVG and PNG. Epson's artwork: the script holds none, its output goes to git-ignored `EpsonArtwork/`; never commit it |
 
 Imaging code works on synthetic images in tests; per-pixel loops are ~200x slower in Debug, so keep test images
 small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresholds without real scans
@@ -74,6 +77,12 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
 - Tests use Swift Testing. Add a check for any new parser, threshold or image heuristic, and break the code
   once to see the test fail.
 - Tests that open loopback sockets (`ISTestServer`, `UDPAgent`) take the `.loopbackSockets` trait: they run on
-  macOS only, since loopback networking on GitHub's iOS simulators fails at random. Avoid wall-clock assertions.
+  macOS only, since loopback networking on GitHub's iOS simulators fails at random. Avoid wall-clock assertions:
+  wait for an event with `eventually` (generous `patience`, `Tests/PhastPhotoScannerTests/Waiting.swift`), not a fixed sleep.
 - Session-level logic lives in `ScannerSession`, transport-specific framing in the transport. A USB transport
   must send each chunk passed to `transfer` as its own bulk transfer.
+- `ScanProvenance` has the same fields, tags and PDF keys as scansnipswift's (`Sources/ScanSnipMetadata`): change
+  both, or say in the doc comment where they differ. Here `marksScanAsOriginal` is off by default and the summary
+  is not written to `dc:description` (a print's description is what is written on its back).
+- CI's three jobs are required checks on `main`, so the workflow must not use `paths-ignore`: a docs-only pull
+  request would wait for checks that never start.

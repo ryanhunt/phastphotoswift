@@ -1,5 +1,6 @@
 import Foundation
 import PhastPhotoProtocol
+import PhastPhotoTesting
 import Testing
 @testable import PhastPhotoScanner
 
@@ -184,13 +185,18 @@ func page(_ index: Int, _ side: ScannedPage.Side, seed: UInt8 = 0) -> ScannedPag
 
     @Test func reportsUnreachableOnceAndKeepsTrying() async throws {
         let events = EventLog<String>()
-        let watch = ScannerWatch(settings: ScanSettings(), pollInterval: .milliseconds(2)) { UnreachableTransport() }
+        let attempts = EventLog<Void>()
+        let watch = ScannerWatch(settings: ScanSettings(), pollInterval: .milliseconds(2)) {
+            attempts.append(())
+            return UnreachableTransport()
+        }
         let task = Task {
             try await watch.run { event in
                 if case .unreachable(let text) = event { events.append(text) } else { events.append("other") }
             }
         }
-        try await Task.sleep(for: .milliseconds(60))
+        // several tries, however long they take: a fixed 60 ms proved nothing about "keeps trying" on a slow runner
+        #expect(try await eventually { attempts.all.count >= 4 })
         task.cancel()
         try await task.value  // cancelling ends the watch normally
         #expect(events.all.count == 1)

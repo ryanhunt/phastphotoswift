@@ -112,8 +112,7 @@ private actor EndlessAgent: SNMPExchanging {
         // The client asked (the agent heard at least once). That the retry goes out is checked by
         // aLostDatagramIsRetried and aLateAnswerCountsForTheRetry: counting both datagrams here was flaky on CI
         // simulators, where the agent's new UDP flow sometimes saw only one of two datagrams 200 ms apart.
-        for _ in 0 ..< 200 where agent.received < 1 { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(agent.received >= 1)
+        #expect(try await eventually { agent.received >= 1 })
     }
 }
 

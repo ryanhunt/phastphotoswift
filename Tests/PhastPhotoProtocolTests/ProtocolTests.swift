@@ -8,6 +8,14 @@ import Testing
     static let info = Data("#ADFTYPEFEED#ADFDPLX1SCN#ADFAREAd850i0001550#IMXi0065535i0065535#PRDh007FF-680W".utf8)
         + Data([0]) + Data("#PRVh00C18.61.SP18P4#S/Nh00AX0AB000000".utf8) + Data([0, 0]) + Data("#AFM#DFMd100#EXI".utf8)
 
+    @Test func scanButtonPackets() {
+        #expect(ScanButtonEvent(packet: Data([1, 1, 0, 0, 0, 0, 0, 0])) == .start)
+        #expect(ScanButtonEvent(packet: Data([2, 0, 0, 0, 0, 0, 0, 0])) == .stop)
+        #expect(ScanButtonEvent(packet: Data([3, 0, 0, 0, 0, 0, 0, 0])) == .unknown(Data([3, 0, 0, 0, 0, 0, 0, 0])))
+        #expect(ScanButtonEvent(packet: Data([1, 1])) == .unknown(Data([1, 1])))  // not a whole packet
+        #expect(ScanButtonEvent(packet: Data()) == .unknown(Data()))
+    }
+
     @Test func infoReply() {
         let fields = ESCI2Fields(parsing: Self.info)
         #expect(fields["ADF"] == [

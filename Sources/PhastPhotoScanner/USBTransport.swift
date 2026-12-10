@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import os
 import PhastPhotoProtocol
 #if os(macOS)
 import IOKit
@@ -24,6 +25,16 @@ protocol USBPipes: Sendable {
     func reclaim() async throws
     /// Release the interface.
     func release() async
+    /// One interrupt IN transfer on endpoint `0x83` (the buttons): waits, with no timeout, until the scanner sends
+    /// a packet. Runs beside bulk transfers. Cancelling the task, or ``release()``, ends the wait with an error.
+    func readButton() async throws -> Data
+}
+
+extension USBPipes {
+    /// Pipes that cannot read the buttons (the iPadOS driver has no selector for the interrupt endpoint yet).
+    func readButton() async throws -> Data {
+        throw ScannerError.connectionFailed(USBTransport.buttonUnsupportedMessage)
+    }
 }
 
 /// The scanner sent more than a read asked for (a USB overrun): data left over from a session that ended
@@ -50,10 +61,13 @@ public actor USBTransport: ScannerTransport {
     public static let vendorID = 0x04B8
     public static let productID = 0x016B
     public static let interfaceNumber = 0
-    /// Bulk OUT endpoint address. (`0x83` is an interrupt endpoint, the scan button; not used.)
+    /// Bulk OUT endpoint address.
     public static let bulkOut: UInt8 = 0x01
     /// Bulk IN endpoint address.
     public static let bulkIn: UInt8 = 0x82
+    /// Interrupt IN endpoint address: the buttons (``scanButtonEvents()``).
+    public static let interruptIn: UInt8 = 0x83
+    public static let buttonUnsupportedMessage = "The scanner's buttons can be read over USB on a Mac only."
 
     #if os(iOS)
     public static let notPluggedInMessage = "No scanner on USB: is the cable plugged all the way in (a case can stop "
@@ -268,6 +282,47 @@ public actor USBTransport: ScannerTransport {
         try await pipes.reclaim()
     }
 
+    /// The scanner's Start and Stop buttons, as they are pressed, until the stream's consumer stops or the transport
+    /// closes (the stream then ends without an error). macOS only: on iPadOS the stream fails at once with
+    /// ``buttonUnsupportedMessage``. ``open()`` first; nothing is sent to the scanner, and scans and queries on
+    /// this transport go on beside it. The interface stays claimed while you listen, so Epson's own software
+    /// cannot use the scanner on USB.
+    ///
+    /// **Not confirmed on hardware** (see ``ScanButtonEvent``; one run saw no packets): run `phastphoto --usb button`
+    /// and press the buttons before relying on it. A press while the scanner sleeps may only wake it.
+    public nonisolated func scanButtonEvents() -> AsyncThrowingStream<ScanButtonEvent, Error> {
+        let packets = scanButtonPackets()
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await packet in packets { continuation.yield(ScanButtonEvent(packet: packet)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// The raw packets behind ``scanButtonEvents()``, for checking what a scanner really sends.
+    public nonisolated func scanButtonPackets() -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                guard let pipes = await self.pipes else { return continuation.finish(throwing: ScannerError.notConnected) }
+                do {
+                    while !Task.isCancelled { continuation.yield(try await pipes.readButton()) }
+                    continuation.finish()
+                } catch {
+                    // a wait ended by the consumer stopping or by close() is the normal end, not a failure
+                    let closed = await self.pipes == nil
+                    continuation.finish(throwing: Task.isCancelled || closed ? nil : error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     public func close() async {
         guard let pipes else { return }
         self.pipes = nil
@@ -325,6 +380,9 @@ final class TracingPipes: USBPipes {
     func resetDevice() async throws { try await log("reset", { try await base.resetDevice() }) { "ok" } }
     func reclaim() async throws { try await log("reclaim", { try await base.reclaim() }) { "ok" } }
     func release() async { await base.release() }
+    func readButton() async throws -> Data {
+        try await log("button", { try await base.readButton() }) { $0.map { String(format: "%02X", $0) }.joined(separator: " ") }
+    }
 }
 
 // MARK: - IOUSBHost
@@ -338,6 +396,12 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     private var interface: IOUSBHostInterface?
     private var outPipe: IOUSBHostPipe?
     private var inPipe: IOUSBHostPipe?
+    private var buttonPipe: IOUSBHostPipe?
+
+    private struct ButtonRequest: @unchecked Sendable {
+        let pipe: IOUSBHostPipe
+        let buffer: NSMutableData
+    }
 
     private init(timeout: Duration) {
         timeoutSeconds = Self.seconds(timeout)
@@ -416,6 +480,51 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         }
     }
 
+    func readButton() async throws -> Data {
+        // More room than the 8 bytes expected: a read shorter than what arrives overruns and stalls the pipe.
+        let capacity = 64
+        let request = try await onQueue { () throws -> ButtonRequest in
+            guard let interface = self.interface else { throw ScannerError.notConnected }
+            if self.buttonPipe == nil {
+                do {
+                    self.buttonPipe = try interface.copyPipe(withAddress: Int(USBTransport.interruptIn))
+                } catch {
+                    throw ScannerError.connectionFailed("The scanner's button endpoint is missing: \(error.localizedDescription)")
+                }
+            }
+            guard let pipe = self.buttonPipe, let buffer = try? interface.ioData(withCapacity: capacity) else {
+                throw ScannerError.connectionFailed("Couldn't allocate a USB buffer.")
+            }
+            return ButtonRequest(pipe: pipe, buffer: buffer)
+        }
+        // An asynchronous request, not `sendIORequest`: a thread waiting in a synchronous interrupt read held up every
+        // other call on the interface (buffers, bulk transfers, even the abort), and the process could not be killed
+        // until the cable was pulled (macOS 27, 11 Dec 2026). Every IOUSBHost call stays on `queue`.
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                queue.async {
+                    guard !cancelled.withLock({ $0 }) else { return continuation.resume(throwing: CancellationError()) }
+                    do {
+                        // IOUSBHost takes no completion timeout on an interrupt pipe: 0 waits until a packet or an abort.
+                        try request.pipe.enqueueIORequest(with: request.buffer, completionTimeout: 0) { status, received in
+                            guard status == kIOReturnSuccess else {
+                                let error = NSError(domain: "IOUSBHost", code: Int(Int32(bitPattern: UInt32(truncatingIfNeeded: status))))
+                                return continuation.resume(throwing: Self.mapped(error))
+                            }
+                            continuation.resume(returning: Data(bytes: request.buffer.bytes, count: min(received, capacity)))
+                        }
+                    } catch {
+                        continuation.resume(throwing: Self.mapped(error))
+                    }
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+            queue.async { try? request.pipe.__abort(with: .asynchronous) }
+        }
+    }
+
     func resetDevice() async throws {
         try await onQueue {
             self.releaseBlocking()
@@ -465,6 +574,8 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     }
 
     private func releaseBlocking() {
+        try? buttonPipe?.__abort(with: .asynchronous)  // ends a waiting button read
+        buttonPipe = nil
         outPipe = nil
         inPipe = nil
         interface?.destroy()

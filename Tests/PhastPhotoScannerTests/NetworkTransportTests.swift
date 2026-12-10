@@ -2,6 +2,7 @@ import Foundation
 import Network
 import os
 import PhastPhotoProtocol
+import PhastPhotoTesting
 import Testing
 @testable import PhastPhotoScanner
 
@@ -47,6 +48,17 @@ final class ISTestServer: Sendable {
     }
 
     func stop() { listener.cancel() }
+
+    /// Stops and returns once the listener has let go of its port, so a test can use the port as one nothing
+    /// listens on without sleeping and hoping.
+    func stopAndWait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { state in
+                if case .cancelled = state { continuation.resume() }
+            }
+            listener.cancel()
+        }
+    }
 
     private func serve(_ conn: NWConnection) async {
         defer { conn.cancel() }
@@ -119,8 +131,7 @@ final class ISTestServer: Sendable {
         // bind and release a port so nothing listens on it
         let server = try ISTestServer(scanner: SimulatedScanner())
         let port = try await server.start()
-        server.stop()
-        try await Task.sleep(for: .milliseconds(100))
+        await server.stopAndWait()
 
         let transport = NetworkTransport(host: "127.0.0.1", port: port, timeout: .seconds(5))
         await #expect(throws: ScannerError.self) { try await transport.open() }

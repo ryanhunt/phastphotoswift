@@ -25,9 +25,13 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// | serial number | EXIF `BodySerialNumber`, only when set (it identifies the scanner: leave it out to share) |
 /// | everything | EXIF `UserComment`, one readable line (``summary(width:height:)``) |
 ///
-/// EXIF `DateTimeOriginal` is **not** written: for a scanned print it is when the photo was taken (see
-/// ``PhotoMetadata/date``), and Photos sorts by it. The scan time goes in the "digitized" date, which is what
-/// that tag is for.
+/// EXIF `DateTimeOriginal` is **not** written unless ``marksScanAsOriginal`` is set: for a scanned print it is when
+/// the photo was taken (see ``PhotoMetadata/date``), and Photos sorts by it. The scan time goes in the "digitized"
+/// date, which is what that tag is for. A photo date the file already has is never replaced.
+///
+/// The same shape as `ScanProvenance` in scansnipswift (field names, tags, PDF keys), so files from either read
+/// the same. Differences: that one marks the scan as the original by default and writes the summary to
+/// `dc:description`; here a print's description is what is written on its back (``PhotoMetadata``).
 ///
 /// Fields left `nil` are not written, and every tag already in the file that this does not set is kept. The
 /// compressed image data is copied, not re-encoded, so the pixels are the scanner's, but the file is no longer
@@ -65,10 +69,24 @@ public struct ScanProvenance: Equatable, Sendable {
     public var side: String?
     /// The program that made the file, such as `phastphoto 1.0`.
     public var software: String?
+    /// The side's size in pixels, for the summary when no image is at hand (a PDF page). Image files are stamped
+    /// with their own size, whatever is set here.
+    public var pixelWidth: Int?
+    public var pixelHeight: Int?
+    /// The print in the scan, counting from 1; a print's two sides share it.
+    public var sheetNumber: Int?
+    /// The side in the scan, counting from 1.
+    public var pageNumber: Int?
+    /// Also write the scan time as the photo date (EXIF `DateTimeOriginal`, XMP `photoshop:DateCreated`), in a file
+    /// that has none. False by default: for a print the photo date is when the picture was taken, and Photos sorts
+    /// by it. Set it for documents, where the scan is the original (scansnipswift's default).
+    public var marksScanAsOriginal: Bool
 
     public init(make: String? = nil, model: String? = nil, firmwareVersion: String? = nil, serialNumber: String? = nil,
                 scannedAt: Date? = nil, timeZone: TimeZone = .current, resolution: Int? = nil,
-                colorMode: String? = nil, side: String? = nil, software: String? = nil) {
+                colorMode: String? = nil, side: String? = nil, software: String? = nil,
+                pixelWidth: Int? = nil, pixelHeight: Int? = nil, sheetNumber: Int? = nil, pageNumber: Int? = nil,
+                marksScanAsOriginal: Bool = false) {
         self.make = make
         self.model = model
         self.firmwareVersion = firmwareVersion
@@ -79,36 +97,48 @@ public struct ScanProvenance: Equatable, Sendable {
         self.colorMode = colorMode
         self.side = side
         self.software = software
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.sheetNumber = sheetNumber
+        self.pageNumber = pageNumber
+        self.marksScanAsOriginal = marksScanAsOriginal
     }
 
     /// The scanner as people name it: `Epson FF-680W (firmware 18.60)`, or nil when neither make nor model is known.
     public var scannerDescription: String? {
         let name = [make, model].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         guard !name.isEmpty else { return nil }
-        return firmwareVersion.map { "\(name) (firmware \($0))" } ?? name
+        guard let firmwareVersion, !firmwareVersion.isEmpty else { return name }
+        return "\(name) (firmware \(firmwareVersion))"
     }
 
     /// One readable line with every known field: `Scanned on Epson FF-680W (firmware 18.60), 2026-11-30
-    /// 10:15:00 +11:00, 600 dpi, color, picture side, 3600 x 2400 px, by phastphoto`.
+    /// 10:15:00 +11:00, 600 dpi, color, picture side, sheet 2, page 4, 3600 x 2400 px, by phastphoto`. `width` and
+    /// `height` default to ``pixelWidth`` and ``pixelHeight``. The serial number is never in it.
     public func summary(width: Int? = nil, height: Int? = nil) -> String {
         var parts: [String] = []
         parts.append(scannerDescription.map { "Scanned on \($0)" } ?? "Scanned")
         if let scannedAt { parts.append(Self.readableDate(scannedAt, timeZone)) }
         if let resolution { parts.append("\(resolution) dpi") }
-        if let colorMode { parts.append(colorMode) }
-        if let side { parts.append("\(side) side") }
-        if let width, let height, width > 0, height > 0 { parts.append("\(width) x \(height) px") }
-        if let software { parts.append("by \(software)") }
+        if let colorMode, !colorMode.isEmpty { parts.append(colorMode) }
+        if let side, !side.isEmpty { parts.append("\(side) side") }
+        if let sheetNumber { parts.append("sheet \(sheetNumber)") }
+        if let pageNumber { parts.append("page \(pageNumber)") }
+        if let width = width ?? pixelWidth, let height = height ?? pixelHeight, width > 0, height > 0 {
+            parts.append("\(width) x \(height) px")
+        }
+        if let software, !software.isEmpty { parts.append("by \(software)") }
         return parts.joined(separator: ", ")
     }
 
     // MARK: Images
 
-    /// True when no field is set (the time zone alone doesn't count): ``write(to:removingSerialNumber:)`` then
-    /// leaves the file alone.
+    /// True when no field is set (the time zone and ``marksScanAsOriginal`` alone don't count, and an empty text
+    /// is not set): ``write(to:removingSerialNumber:)`` then leaves the file alone.
     public var isEmpty: Bool {
-        make == nil && model == nil && firmwareVersion == nil && serialNumber == nil && scannedAt == nil
-            && resolution == nil && colorMode == nil && side == nil && software == nil
+        let texts = [make, model, firmwareVersion, serialNumber, colorMode, side, software]
+        let numbers = [resolution, pixelWidth, pixelHeight, sheetNumber, pageNumber]
+        return scannedAt == nil && texts.allSatisfy { ($0 ?? "").isEmpty } && numbers.allSatisfy { $0 == nil }
     }
 
     /// The formats ``write(to:removingSerialNumber:)`` accepts.
@@ -145,6 +175,30 @@ public struct ScanProvenance: Equatable, Sendable {
             Self.restatePhotoDate(of: source, existing: existing, into: patch)
             return try Self.rewrite(source, patch, merge: false)
         }
+        let hasPhotoDate = ((props[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal] as? String)
+            .map { !$0.isEmpty } ?? false
+        fill(patch, width: width, height: height, shown: shown, orientation: orientation, original: !hasPhotoDate)
+        Self.restatePhotoDate(of: source, existing: existing, into: patch)
+        return try Self.rewrite(source, patch, merge: !dropSerial)
+    }
+
+    /// Encodes raw pixels with the provenance: adds `image` to `destination` (a JPEG, PNG or TIFF destination you
+    /// then finalize) with these tags and your `properties` (compression quality, orientation, ...). For pixels
+    /// that never were a file; a file the scanner sent goes through ``write(to:removingSerialNumber:)``, which
+    /// does not re-encode. An empty provenance adds the image alone.
+    public func addImage(_ image: CGImage, to destination: CGImageDestination, properties: [CFString: Any] = [:]) {
+        guard !isEmpty else { return CGImageDestinationAddImage(destination, image, properties as CFDictionary) }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let turned = (5...8).contains(orientation)
+        let patch = CGImageMetadataCreateMutable()
+        fill(patch, width: image.width, height: image.height,
+             shown: turned ? (image.height, image.width) : (image.width, image.height), orientation: orientation, original: true)
+        CGImageDestinationAddImageAndMetadata(destination, image, patch, properties as CFDictionary)
+    }
+
+    /// Sets this provenance's tags in `patch`. `original`: the image has no photo date of its own, so
+    /// ``marksScanAsOriginal`` may write one.
+    func fill(_ patch: CGMutableImageMetadata, width: Int?, height: Int?, shown: (Int?, Int?), orientation: Int, original: Bool) {
         func set(_ path: String, _ value: String?) {
             guard let value, !value.isEmpty else { return }
             CGImageMetadataSetValueWithPath(patch, nil, path as CFString, value as CFString)
@@ -166,6 +220,16 @@ public struct ScanProvenance: Equatable, Sendable {
             set("exif:OffsetTimeDigitized", Self.offset(scannedAt, timeZone))
             set("exif:OffsetTime", Self.offset(scannedAt, timeZone))
             set("xmp:CreateDate", Self.isoDate(scannedAt, timeZone))
+            if marksScanAsOriginal, original {
+                // by property, not by XMP path: exif:DateTimeOriginal set by path was dropped from a JPEG
+                for (key, value) in [(kCGImagePropertyExifDateTimeOriginal, Self.exifDate(scannedAt, timeZone)),
+                                     (kCGImagePropertyExifOffsetTimeOriginal, Self.offset(scannedAt, timeZone))] {
+                    CGImageMetadataSetValueMatchingImageProperty(patch, kCGImagePropertyExifDictionary, key, value as CFString)
+                }
+                // ImageIO mirrors DateTimeOriginal into photoshop:DateCreated in EXIF's format; XMP wants ISO 8601
+                // (scansnipswift, macOS 27.2, 2026-12-01). Set after DateTimeOriginal, which would overwrite it.
+                set("photoshop:DateCreated", Self.isoDate(scannedAt, timeZone))
+            }
         }
         if let width, let height {
             set("exif:PixelXDimension", String(width))
@@ -180,8 +244,6 @@ public struct ScanProvenance: Equatable, Sendable {
         // ImageIO drops TIFF tags such as Software and DateTime from a patch with no Make, Model or resolution
         // unless the orientation comes along (as for PhotoMetadata's ImageDescription): restate the file's own.
         set("tiff:Orientation", String(orientation))
-        Self.restatePhotoDate(of: source, existing: existing, into: patch)
-        return try Self.rewrite(source, patch, merge: !dropSerial)
     }
 
     /// Puts the file's own photo date back into `patch`: a PNG copy dropped EXIF `DateTimeOriginal` (with

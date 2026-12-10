@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PhastPhotoProtocol
+import PhastPhotoTesting
 import Testing
 @testable import PhastPhotoScanner
 
@@ -213,7 +214,8 @@ struct TestFailure: Error {}
                 try await $0.scan(ScanSettings()) { _ in }
             }
         }
-        try await Task.sleep(for: .milliseconds(30))
+        // cancel once the scan is polling, not after a fixed time
+        #expect(try await eventually { await scanner.commands.contains("IMG ") })
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(await scanner.commands.suffix(2) == ["CAN ", "FIN "])

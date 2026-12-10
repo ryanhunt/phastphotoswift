@@ -15,6 +15,9 @@ let package = Package(
         .library(name: "PhastPhotoVision", targets: ["PhastPhotoVision"]),
         // The per-print pipeline: back text, crop, blank backs, duplicates, enhanced copy, rotation, metadata.
         .library(name: "PhastPhotoPipeline", targets: ["PhastPhotoPipeline"]),
+        // For an app's tests, not the app: an in-memory FF-680W that keeps the reply rules learned on hardware, so
+        // sessions, scans, stops and the watch run without a scanner.
+        .library(name: "PhastPhotoTesting", targets: ["PhastPhotoTesting"]),
         // Developer CLI for checking the library against a real scanner (macOS).
         .executable(name: "phastphoto", targets: ["phastphoto"]),
     ],
@@ -30,7 +33,9 @@ let package = Package(
         .executableTarget(name: "phastphoto",
                           dependencies: ["PhastPhotoScanner", "PhastPhotoPipeline", "PhastPhotoImaging", "PhastPhotoVision"]),
         .testTarget(name: "PhastPhotoProtocolTests", dependencies: ["PhastPhotoProtocol"]),
-        .testTarget(name: "PhastPhotoScannerTests", dependencies: ["PhastPhotoScanner", "PhastPhotoProtocol"]),
+        .target(name: "PhastPhotoTesting", dependencies: ["PhastPhotoProtocol", "PhastPhotoScanner"]),
+        .testTarget(name: "PhastPhotoScannerTests", dependencies: ["PhastPhotoScanner", "PhastPhotoProtocol", "PhastPhotoTesting"]),
+        .testTarget(name: "PhastPhotoTestingTests", dependencies: ["PhastPhotoTesting", "PhastPhotoScanner", "PhastPhotoProtocol"]),
         .testTarget(name: "PhastPhotoImagingTests", dependencies: ["PhastPhotoImaging"]),
         .testTarget(name: "PhastPhotoVisionTests", dependencies: ["PhastPhotoVision", "PhastPhotoImaging"]),
         .testTarget(name: "phastphotoTests", dependencies: ["phastphoto"]),

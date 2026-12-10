@@ -1,16 +1,34 @@
 import Foundation
-@testable import PhastPhotoProtocol
-@testable import PhastPhotoScanner
+import PhastPhotoProtocol
+import PhastPhotoScanner
 
-/// An in-memory ESC/I-2 scanner that keeps the reply rules in docs/PROTOCOL.md: a 64-byte header per command,
-/// bodies pulled with empty requests, never more than was asked for.
-actor SimulatedScanner {
-    struct Reply: Sendable {
-        var fields: String
-        var body = Data()
+/// An in-memory ESC/I-2 scanner (an FF-680W) for tests, the package's own and an app's: no hardware, no network.
+/// It keeps the reply rules in docs/PROTOCOL.md that a real scanner punishes: a 64-byte header per command, bodies
+/// pulled with empty requests, never more than was asked for. Break one and the exchange throws a ``Violation``
+/// where a real scanner would hang or jam. Extend it when hardware teaches a new rule.
+///
+/// ```swift
+/// let scanner = SimulatedScanner()
+/// await scanner.load(prints: [.init(picture: myJPEG, back: myBackJPEG)])
+/// let session = ScannerSession(transport: SimulatedTransport(scanner: scanner))
+/// ```
+///
+/// ``load(prints:)`` and ``setFeederEmpty(_:)`` cover most app tests; the stored properties below script it reply by
+/// reply.
+public actor SimulatedScanner {
+    /// One reply to `IMG `: the header's fields (such as `#psti0002550d000i0010800#typIMGA`) and a body.
+    public struct Reply: Sendable {
+        public var fields: String
+        public var body: Data
+
+        public init(fields: String, body: Data = Data()) {
+            self.fields = fields
+            self.body = body
+        }
     }
 
-    enum Violation: Error {
+    /// What the client did that a real scanner does not forgive.
+    public enum Violation: Error, Sendable {
         case notInCommandMode
         /// A command asked for more than the 64-byte header: a real scanner never answers and stays locked.
         case wouldHang(replyLength: Int)
@@ -18,32 +36,38 @@ actor SimulatedScanner {
         case malformedRequest
     }
 
-    var infoBody = Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])
-    var statusBody = Data()
+    public var infoBody = Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])
+    public var statusBody = Data()
     /// Fields in the `STAT` reply header, such as `#nrdBUSY`.
-    var statusHeaderFields = ""
-    var acceptsBlockSize = true
+    public var statusHeaderFields = ""
+    public var acceptsBlockSize = true
     /// Replies to `IMG `, in order; `INVD` once they run out (unless ``feedsForever``).
-    var imageReplies: [Reply] = []
+    public var imageReplies: [Reply] = []
     /// Answer `IMG ` with empty replies forever, like a print stuck feeding.
-    var feedsForever = false
+    public var feedsForever = false
     /// Largest body chunk per read, to exercise multi-read bodies.
-    var maxChunk = Int.max
+    public var maxChunk = Int.max
 
-    private(set) var commands: [String] = []
-    private(set) var parameterBlocks: [Data] = []
-    private(set) var closed = false
+    /// Every command the client sent, in order (`INFO`, `PARA`, `IMG `, `CAN `, `FIN `, ...).
+    public private(set) var commands: [String] = []
+    /// The parameter block of each `PARA`.
+    public private(set) var parameterBlocks: [Data] = []
+    /// True once the transport was closed.
+    public private(set) var closed = false
     private var pendingBody = Data()
     private var inCommandMode = false
 
-    func configure(_ change: @Sendable (isolated SimulatedScanner) -> Void) { change(self) }
+    public init() {}
 
-    func markClosed() {
+    /// Changes several properties in one step: `await scanner.configure { $0.feedsForever = true }`.
+    public func configure(_ change: @Sendable (isolated SimulatedScanner) -> Void) { change(self) }
+
+    public func markClosed() {
         closed = true
         inCommandMode = false
     }
 
-    func handle(_ data: Data, replyLength: Int) throws -> Data {
+    public func handle(_ data: Data, replyLength: Int) throws -> Data {
         if data == ESCI2.enterCommandMode {
             inCommandMode = true
             return Data([ESCI2.acknowledge])
@@ -92,8 +116,11 @@ actor SimulatedScanner {
         return Self.header(name, bodyLength: reply.body.count, fields: reply.fields)
     }
 
-    static func header(_ command: String, bodyLength: Int, fields: String) -> Data {
-        var s = command + "x" + ESCI2Parameters.hex(bodyLength, 7) + fields
+    /// A 64-byte reply header: the command, the body's length, the fields, padded with `#---`.
+    public static func header(_ command: String, bodyLength: Int, fields: String) -> Data {
+        let digits = String(bodyLength, radix: 16, uppercase: true)
+        let hex7 = { (_: Int) in String(repeating: "0", count: max(0, 7 - digits.count)) + digits }
+        var s = command + "x" + hex7(bodyLength) + fields
         while s.utf8.count < ESCI2.replyHeaderLength { s += "#---" }
         precondition(s.utf8.count == ESCI2.replyHeaderLength)
         return Data(s.utf8)
@@ -101,30 +128,32 @@ actor SimulatedScanner {
 }
 
 /// Talks to a ``SimulatedScanner`` directly, like Wi-Fi does: chunks sent together.
-struct SimulatedTransport: ScannerTransport {
-    let scanner: SimulatedScanner
-    var pollInterval: Duration = .zero
+public struct SimulatedTransport: ScannerTransport {
+    public let scanner: SimulatedScanner
+    public var pollInterval: Duration
 
-    func open() async throws {}
+    public init(scanner: SimulatedScanner, pollInterval: Duration = .zero) {
+        self.scanner = scanner
+        self.pollInterval = pollInterval
+    }
 
-    func transfer(_ chunks: [Data], replyLength: Int) async throws -> Data {
+    public func open() async throws {}
+
+    public func transfer(_ chunks: [Data], replyLength: Int) async throws -> Data {
         try await scanner.handle(chunks.reduce(into: Data()) { $0.append($1) }, replyLength: replyLength)
     }
 
-    func close() async { await scanner.markClosed() }
+    public func close() async { await scanner.markClosed() }
 }
 
-/// A JPEG header with the scanner's requested height in SOF0, followed by `filler` bytes of fake scan data.
-func fakeScanJPEG(width: Int = 2550, requestedHeight: Int = 10800, filler: Int = 3000, seed: UInt8 = 0) -> Data {
+/// A JPEG header with the scanner's requested height in SOF0, followed by `filler` bytes of fake scan data. Enough
+/// for the session and spool, which never decode; ImageIO can't open it, so give ``SimulatedPrint`` real JPEGs when
+/// the test goes on to process the pages.
+public func fakeScanJPEG(width: Int = 2550, requestedHeight: Int = 10800, filler: Int = 3000, seed: UInt8 = 0) -> Data {
     var d = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x0B, 0x08])
     d.append(contentsOf: [UInt8(requestedHeight >> 8), UInt8(requestedHeight & 0xFF), UInt8(width >> 8), UInt8(width & 0xFF)])
     d.append(contentsOf: [0x01, 0x01, 0x11, 0x00])
     d.append(contentsOf: (0 ..< filler).map { UInt8(truncatingIfNeeded: $0 &+ Int(seed)) })
     d.append(contentsOf: [0xFF, 0xD9])
     return d
-}
-
-func sofHeight(_ jpeg: Data) -> Int {
-    let b = [UInt8](jpeg)
-    return Int(b[13]) << 8 | Int(b[14])
 }
