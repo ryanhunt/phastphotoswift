@@ -30,7 +30,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Back text, back policy, print assembly | 3.1, 3.3, 3.4 | Done (`BackText`, `BackPolicy`, `PrintAssembler`) |
 | Back OCR | 3.2, 3.5 | Code done (`BackReader`, `PenInk`); one real handwritten back read (28 Nov 2026), more needed **[Device]** |
 | Orientation tag, metadata | 4.1, 4.4 | Done (`PhotoOrientation`, `PhotoMetadata`, lossless) |
-| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`) |
+| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`); the same fields as scansnipswift's (sheet and page numbers, stored size, `marksScanAsOriginal`, `addImage`) |
 | Face roll, scene fallback | 4.2, 4.3 | Code done (`AutoRotation`); four real prints (28 Nov 2026), more needed **[Device]** |
 | Duplicates | 5.1, 5.2 | Done (`Duplicates`, `DuplicateIndex`) |
 | Threshold on real rescans | 5.3 | Open **[HW]** |
@@ -40,6 +40,8 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Scanner health over SNMP | PLAN 11.1–11.3 | Done (`SNMP`, `ScannerHealth`, `ScannerHealthReader`, CLI `health`); read on a real FF-680W; counters and timers labelled at the scanner (11.4) |
 | USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans, 600 dpi, a 27-sheet stack, Ctrl-C, recovery after a session killed mid-page, and unplugging mid-scan |
 | USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi duplex (6 MB/s); unplugging mid-scan (fails at once, no jam, next scan fine); transfer timeouts honoured; a USB reset not yet tried **[HW]** |
+| Scan button over USB | PLAN 13.1 | Code only, macOS (`ScanButtonEvent`, `USBTransport.scanButtonEvents()`, CLI `--usb button`); packet format from a public report; one hardware run saw no packets, with the scanner busy with its Wi-Fi (11 Dec 2026), so unconfirmed **[HW]**; no iPadOS driver call yet |
+| Simulated scanner for apps' tests | — | Done (`PhastPhotoTesting`: `SimulatedScanner`, `SimulatedTransport`, `SimulatedPrint`) |
 | FastFoto import | 8.1 | Done (`FastFotoImport`) |
 | Per-print pipeline | 9.1 | Done (`PrintPipeline` in `PhastPhotoPipeline`); tested with synthetic prints and injected Vision results |
 | CLI processing | 9.2 | Done: `scan --process` and `process` run `PrintPipeline` on live and saved raw scans |

@@ -37,9 +37,11 @@ extension ScanProvenance {
     }
 
     /// The same as PDFKit document attributes, for `PDFDocument.documentAttributes`.
-    public func pdfDocumentInfo(title: String? = nil, width: Int? = nil, height: Int? = nil) -> [PDFDocumentAttribute: Any] {
+    public func pdfDocumentInfo(title: String? = nil, author: String? = nil, width: Int? = nil,
+                                height: Int? = nil) -> [PDFDocumentAttribute: Any] {
         var info: [PDFDocumentAttribute: Any] = [.subjectAttribute: summary(width: width, height: height)]
         if let title, !title.isEmpty { info[.titleAttribute] = title }
+        if let author, !author.isEmpty { info[.authorAttribute] = author }
         if let creator = scannerDescription ?? software { info[.creatorAttribute] = creator }
         if let software, !software.isEmpty { info[.producerAttribute] = software }
         if let scannedAt {
@@ -55,12 +57,19 @@ extension ScanProvenance {
     /// Returns the PDF with the provenance merged into its document information. What the document already says
     /// wins where it is about the document: an existing `Subject` and `Creator` are kept, `Keywords` are merged
     /// (no duplicates, existing ones first), and `Title` changes only when you pass one. `Producer` and the dates
-    /// are set, since they describe this scan. Every other key is kept.
-    public func writePDF(to data: Data, title: String? = nil) throws -> Data {
+    /// are set, since they describe this scan. Every other key is kept. `Author` changes only when you pass one.
+    public func writePDF(to data: Data, title: String? = nil, author: String? = nil) throws -> Data {
         guard let document = PDFDocument(data: data) else { throw ScanProvenancePDFError.unreadablePDF }
+        write(to: document, title: title, author: author)
+        guard let out = document.dataRepresentation() else { throw ScanProvenancePDFError.writeFailed }
+        return out
+    }
+
+    /// The same merge into a `PDFDocument` the app already holds (the shape scansnipswift's has).
+    public func write(to document: PDFDocument, title: String? = nil, author: String? = nil) {
         var attributes = document.documentAttributes ?? [:]
         func has(_ key: PDFDocumentAttribute) -> Bool { (attributes[key] as? String).map { !$0.isEmpty } ?? false }
-        for (key, value) in pdfDocumentInfo(title: title) {
+        for (key, value) in pdfDocumentInfo(title: title, author: author) {
             switch key {
             case .subjectAttribute where has(key), .creatorAttribute where has(key): continue
             case .keywordsAttribute: attributes[key] = Self.mergedKeywords(attributes[key], keywords)
@@ -68,13 +77,11 @@ extension ScanProvenance {
             }
         }
         document.documentAttributes = attributes
-        guard let out = document.dataRepresentation() else { throw ScanProvenancePDFError.writeFailed }
-        return out
     }
 
     /// Writes the provenance into the PDF file in place (atomically).
-    public func writePDF(toFileAt url: URL, title: String? = nil) throws {
-        try writePDF(to: Data(contentsOf: url), title: title).write(to: url, options: .atomic)
+    public func writePDF(toFileAt url: URL, title: String? = nil, author: String? = nil) throws {
+        try writePDF(to: Data(contentsOf: url), title: title, author: author).write(to: url, options: .atomic)
     }
 
     var keywords: [String] {

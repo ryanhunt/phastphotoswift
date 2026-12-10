@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import PhastPhotoProtocol
 import Testing
 
 @testable import PhastPhotoScanner
@@ -60,6 +61,15 @@ private actor FakePipes: USBPipes {
     func resetDevice() async throws { events.append(.reset) }
     func reclaim() async throws { events.append(.reclaim) }
     func release() async { events.append(.release) }
+
+    private var buttonPackets: [Data] = []
+    func press(_ packets: [Data]) { buttonPackets += packets }
+    /// The queued packets, then a wait that only cancelling ends, as a real interrupt read waits for a press.
+    func readButton() async throws -> Data {
+        if !buttonPackets.isEmpty { return buttonPackets.removeFirst() }
+        try await Task.sleep(for: .seconds(3600))
+        throw ScannerError.timedOut
+    }
 }
 
 private func transport(over pipes: FakePipes) -> USBTransport {
@@ -69,6 +79,38 @@ private func transport(over pipes: FakePipes) -> USBTransport {
 @Suite(.timeLimit(.minutes(1))) struct USBTransportTests {
     private let header = Data("INFOx0000000".utf8)  // 12 bytes of command header
     private let params = Data([0x01, 0x02, 0x03])
+
+    @Test func buttonPacketsBecomeEventsBesideBulkTransfers() async throws {
+        let start = Data([1, 1, 0, 0, 0, 0, 0, 0]), stop = Data([2, 0, 0, 0, 0, 0, 0, 0]), odd = Data([9, 9])
+        let pipes = FakePipes(replies: [Data([0x06])])
+        await pipes.press([start, stop, odd])
+        let usb = transport(over: pipes)
+        try await usb.open()
+        var seen: [ScanButtonEvent] = []
+        for try await event in usb.scanButtonEvents() {
+            seen.append(event)
+            if seen.count == 3 { break }  // stopping the consumer ends the wait
+        }
+        #expect(seen == [.start, .stop, .unknown(odd)])
+        // listening sent nothing, and the transport still talks
+        #expect(await pipes.events.isEmpty)
+        #expect(try await usb.transfer([ESCI2.enterCommandMode], replyLength: 1) == Data([0x06]))
+    }
+
+    @Test func buttonStreamEndsQuietlyOnCloseAndFailsWhenNotOpen() async throws {
+        let usb = transport(over: FakePipes())
+        await #expect(throws: ScannerError.self) { for try await _ in usb.scanButtonEvents() {} }
+
+        try await usb.open()
+        let listener = Task { () -> Int in
+            var count = 0
+            for try await _ in usb.scanButtonPackets() { count += 1 }
+            return count
+        }
+        await usb.close()
+        listener.cancel()  // FakePipes' wait ends only by cancelling; a real read ends when the interface goes
+        #expect(try await listener.value == 0)
+    }
 
     @Test func constantsMatchUpstream() {
         #expect(USBTransport.vendorID == 0x04B8)

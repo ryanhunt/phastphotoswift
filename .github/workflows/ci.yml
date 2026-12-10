@@ -8,6 +8,8 @@ on:
 jobs:
   test:
     runs-on: macos-latest
+    # A hung test must not hold a runner for the 6-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -17,6 +19,8 @@ jobs:
 
   ios:
     runs-on: macos-latest
+    # A hung test must not hold a runner for the 6-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -37,6 +41,8 @@ jobs:
 
   driver:
     runs-on: macos-latest
+    # A hung test must not hold a runner for the 6-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build the iPadOS USB driver extension (DriverKit)

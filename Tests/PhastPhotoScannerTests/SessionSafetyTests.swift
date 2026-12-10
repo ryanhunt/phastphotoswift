@@ -2,6 +2,7 @@ import Foundation
 import Network
 import os
 import PhastPhotoProtocol
+import PhastPhotoTesting
 import Testing
 @testable import PhastPhotoScanner
 

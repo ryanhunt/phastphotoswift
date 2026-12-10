@@ -7,6 +7,10 @@
 //                                [--process PIPELINE...]
 //   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
 //
+//   phastphoto --usb button [--session] [--seconds N]
+//
+// `button` prints what the scanner's buttons send on USB (raw packets and what ScanButtonEvent makes of them) until
+// Ctrl-C: the check for docs/PLAN.md 13.1. It sends the scanner nothing.
 // Without --host the scanner is found with Bonjour (FF-680W only). PHASTPHOTO_HOST sets a default host.
 // --usb talks to a scanner on this Mac's USB instead (info, capa, status, scan; not health, which is Wi-Fi only).
 // The serial number is hidden unless --show-serial is given. `health` reads firmware, roller kit wear and
@@ -27,6 +31,7 @@ import PhastPhotoScanner
 let usage = """
     usage: phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
            phastphoto [--host HOST] health [--show-identifiers] [--community NAME]
+           phastphoto --usb button [--session] [--seconds N]
            phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3]
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch] [--out DIR]
@@ -206,6 +211,38 @@ func describe(_ page: SpooledPage) -> String {
         }
         if health.isEmpty { print("the scanner answered SNMP but reported nothing this tool reads") }
         for (key, value) in health.displayFields(showIdentifiers: showIdentifiers) { print("\(key): \(value)") }
+
+    case "button":
+        guard usb else { throw UsageError(description: "button reads the scanner's USB interrupt endpoint: add --usb") }
+        let inSession = flag("--session")
+        let seconds = try option("--seconds").map { text -> Int in
+            guard let n = Int(text), n > 0 else { throw UsageError(description: "--seconds takes a whole number") }
+            return n
+        }
+        let transport = USBTransport()
+        // --session: listen with the scanner in ESC/I-2 mode (after INFO), to see whether it reports the buttons only then
+        let session = inSession ? ScannerSession(transport: transport) : nil
+        if let session {
+            try await session.open()
+            _ = try await session.info()
+        } else {
+            try await transport.open()
+        }
+        print("listening for the scanner's buttons on USB\(inSession ? ", in a session" : ""); press Start and Stop, "
+              + (seconds.map { "ends after \($0) s" } ?? "Ctrl-C to end"))
+        let listener = Task {
+            for try await packet in transport.scanButtonPackets() {
+                let bytes = packet.map { String(format: "%02X", $0) }.joined(separator: " ")
+                print("\(bytes)  ->  \(ScanButtonEvent(packet: packet))")
+            }
+        }
+        if let seconds {
+            try await Task.sleep(for: .seconds(seconds))
+            listener.cancel()
+        }
+        let result = await listener.result
+        if let session { await session.close() } else { await transport.close() }  // a session ends with FIN
+        try result.get()
 
     case "info", "capa", "status":
         let showSerial = flag("--show-serial")

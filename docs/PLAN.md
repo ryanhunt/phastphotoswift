@@ -392,7 +392,11 @@ USB session; write a parser only if it holds something 11.x lacks.
 
 ## Phase 13: later (ROADMAP "Later")
 
-**13.1 Scan button over USB** [HW]. New evidence makes this tractable: a public project reports 8-byte packets
+**13.1 Scan button over USB** [HW]. Started (December 2026), nothing checked on hardware: `ScanButtonEvent`,
+`USBTransport.scanButtonEvents()` on macOS (IOUSBHost interrupt read, no timeout, ended by an abort) and
+`phastphoto --usb button` to print the raw packets, tested with fake pipes. First hardware run (11 Dec 2026, a Mac on macOS 27, firmware 18.60): the endpoint opened, and **no packet arrived** in 75 s with the scanner idle or in 60 s inside a session (after `1C 58` and `INFO`), with Start and Stop pressed once in each. The scanner was not at rest: its Wi-Fi and AP lights were flashing in turn and `INFO` carried `#nrdBUSY`, so repeat it with the scanner settled before concluding that the buttons are not reported this way.
+Open: repeat that run (`phastphoto --usb button [--session] [--seconds N]`) and correct the packet format; the driver selector for iPadOS; `ScannerWatch` starting on Start.
+New evidence makes this tractable: a public project reports 8-byte packets
 on interrupt endpoint `0x83`, `01 01 00 00 00 00 00 00` for Start and `02 00 …` for Stop, and that the first press
 after sleep only wakes the scanner. Files: `USBTransport.swift` (an `AsyncStream` of button events from the
 interrupt pipe on macOS), a new selector in `PhastPhotoUSBProtocol.h` and the driver for iPadOS, `ScannerWatch`
