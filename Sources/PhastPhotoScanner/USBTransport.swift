@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import os
 import PhastPhotoProtocol
 #if os(macOS)
 import IOKit
@@ -396,8 +397,6 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     private var outPipe: IOUSBHostPipe?
     private var inPipe: IOUSBHostPipe?
     private var buttonPipe: IOUSBHostPipe?
-    /// Button reads wait for a press with no timeout, so they have a queue of their own.
-    private let buttonQueue = DispatchQueue(label: "PhastPhotoScanner.USB.button")
 
     private struct ButtonRequest: @unchecked Sendable {
         let pipe: IOUSBHostPipe
@@ -498,22 +497,31 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
             }
             return ButtonRequest(pipe: pipe, buffer: buffer)
         }
+        // An asynchronous request, not `sendIORequest`: a thread waiting in a synchronous interrupt read held up every
+        // other call on the interface (buffers, bulk transfers, even the abort), and the process could not be killed
+        // until the cable was pulled (macOS 27, 11 Dec 2026). Every IOUSBHost call stays on `queue`.
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                buttonQueue.async {
-                    continuation.resume(with: Result {
-                        try Task.checkCancellation()
-                        var received = 0
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                queue.async {
+                    guard !cancelled.withLock({ $0 }) else { return continuation.resume(throwing: CancellationError()) }
+                    do {
                         // IOUSBHost takes no completion timeout on an interrupt pipe: 0 waits until a packet or an abort.
-                        try Self.perform {
-                            try request.pipe.__sendIORequest(with: request.buffer, bytesTransferred: &received, completionTimeout: 0)
+                        try request.pipe.enqueueIORequest(with: request.buffer, completionTimeout: 0) { status, received in
+                            guard status == kIOReturnSuccess else {
+                                let error = NSError(domain: "IOUSBHost", code: Int(Int32(bitPattern: UInt32(truncatingIfNeeded: status))))
+                                return continuation.resume(throwing: Self.mapped(error))
+                            }
+                            continuation.resume(returning: Data(bytes: request.buffer.bytes, count: min(received, capacity)))
                         }
-                        return Data(bytes: request.buffer.bytes, count: min(received, capacity))
-                    })
+                    } catch {
+                        continuation.resume(throwing: Self.mapped(error))
+                    }
                 }
             }
         } onCancel: {
-            try? request.pipe.__abort(with: .synchronous)
+            cancelled.withLock { $0 = true }
+            queue.async { try? request.pipe.__abort(with: .asynchronous) }
         }
     }
 
@@ -566,7 +574,7 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     }
 
     private func releaseBlocking() {
-        try? buttonPipe?.__abort(with: .synchronous)  // ends a waiting button read
+        try? buttonPipe?.__abort(with: .asynchronous)  // ends a waiting button read
         buttonPipe = nil
         outPipe = nil
         inPipe = nil

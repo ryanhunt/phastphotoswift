@@ -149,8 +149,8 @@ for try await event in usb.scanButtonEvents() {
 
 - **Mac only.** On an iPad the stream fails at once: the driver extension has no call for the interrupt endpoint yet.
 - **The packet format is a public project's report** (8 bytes, first byte `01` for Start and `02` for Stop;
-  [PLAN.md](PLAN.md) 13.1). The one hardware run so far (11 December 2026) saw no packets, idle or in a session,
-  while the scanner was busy with its Wi-Fi; do not rely on this until a run shows packets. Check with
+  [PLAN.md](PLAN.md) 13.1). Three hardware runs (11 December 2026) saw no packets, idle or in a session, and
+  no change in the status reply on a press; do not rely on this until a run shows packets. Check with
   `swift run phastphoto --usb button`, which prints each raw packet. A packet that fits neither comes back as
   `.unknown(Data)`.
 - A press while the scanner sleeps may only wake it.
@@ -285,7 +285,8 @@ pass `--show-serial`; `discover --all` lists every Bonjour scanner, not only FF-
 
 `--usb button` prints what the scanner's buttons send on USB until Ctrl-C (the hardware check for the Scan button;
 it sends the scanner nothing). `--seconds N` ends it after N seconds. `--session` listens with the scanner in a
-session (it sends `INFO` first and `FIN` at the end):
+session (it sends `INFO` first and `FIN` at the end). `--status` does that and also asks for the status ten times a
+second, and prints the reply when it changes:
 
 ```bash
 swift run phastphoto --usb button

@@ -21,7 +21,7 @@ touching scanner code; docs/ROADMAP.md lists what is ported and what is next.
 swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme PhastPhoto-Package -destination 'generic/platform=iOS Simulator' build
 swift run phastphoto discover|info|capa|status  # against a real scanner on the network
-swift run phastphoto --usb button [--session] [--seconds N]   # print the scanner's button packets (Mac, USB)
+swift run phastphoto --usb button [--session | --status] [--seconds N]   # print the scanner's button packets (Mac, USB)
 swift run phastphoto scan --dpi 300 --out scans [--process]
 swift run phastphoto process --sides picture --out reprocessed scans/raw   # no scanner needed
 xcodebuild -project Examples/PhastPhotoHarness/PhastPhotoHarness.xcodeproj -scheme PhastPhotoHarness \

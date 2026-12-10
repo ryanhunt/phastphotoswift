@@ -7,7 +7,7 @@
 //                                [--process PIPELINE...]
 //   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
 //
-//   phastphoto --usb button [--session] [--seconds N]
+//   phastphoto --usb button [--session | --status] [--seconds N]
 //
 // `button` prints what the scanner's buttons send on USB (raw packets and what ScanButtonEvent makes of them) until
 // Ctrl-C: the check for docs/PLAN.md 13.1. It sends the scanner nothing.
@@ -31,7 +31,7 @@ import PhastPhotoScanner
 let usage = """
     usage: phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
            phastphoto [--host HOST] health [--show-identifiers] [--community NAME]
-           phastphoto --usb button [--session] [--seconds N]
+           phastphoto --usb button [--session | --status] [--seconds N]
            phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3]
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch] [--out DIR]
@@ -214,7 +214,10 @@ func describe(_ page: SpooledPage) -> String {
 
     case "button":
         guard usb else { throw UsageError(description: "button reads the scanner's USB interrupt endpoint: add --usb") }
-        let inSession = flag("--session")
+        // --status: also ask STAT ten times a second and print its fields whenever they change, to see whether a
+        // press shows there (`#PB `) and not on the interrupt endpoint. Implies --session.
+        let pollStatus = flag("--status")
+        let inSession = flag("--session") || pollStatus
         let seconds = try option("--seconds").map { text -> Int in
             guard let n = Int(text), n > 0 else { throw UsageError(description: "--seconds takes a whole number") }
             return n
@@ -236,11 +239,24 @@ func describe(_ page: SpooledPage) -> String {
                 print("\(bytes)  ->  \(ScanButtonEvent(packet: packet))")
             }
         }
+        let poller = Task {
+            guard pollStatus, let session else { return }
+            var last = ""
+            while !Task.isCancelled {
+                if let status = try? await session.status() {
+                    let now = "\(status.headerFields) | \(status.fields)"
+                    if now != last { print("STAT: \(now)"); last = now }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
         if let seconds {
             try await Task.sleep(for: .seconds(seconds))
             listener.cancel()
         }
         let result = await listener.result
+        poller.cancel()
+        await poller.value
         if let session { await session.close() } else { await transport.close() }  // a session ends with FIN
         try result.get()
 

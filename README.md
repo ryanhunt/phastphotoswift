@@ -29,7 +29,7 @@ The only supported scanner is the **FastFoto FF-680W** (tested with firmware 18.
 | USB from an iPad (M-series) | Yes: 600 dpi, recovery, unplugging |
 | Processing | A first run on four prints. Duplicates and enhancement are not yet judged on real scans |
 | Scanner health (Wi-Fi) | Yes |
-| Scan button (USB, Mac only) | No. The code is from a public report, and one test showed no button presses. Do not use it yet |
+| Scan button (USB, Mac only) | No. The code is from a public report, and tests on a scanner showed no button presses. Do not use it yet |
 
 The [roadmap](docs/ROADMAP.md) shows what is tested, and the [plan](docs/PLAN.md) shows what is next.
 
