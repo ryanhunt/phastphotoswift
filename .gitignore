@@ -15,6 +15,11 @@ xcuserdata/
 *.heic
 scans/
 
+# USB and network captures hold the scanner's serial number and addresses (docs/WINDOWS-BUTTON-CAPTURE.md)
+captures/
+*.pcap
+*.pcapng
+
 # Epson's artwork, extracted from the user's own installed copy (Tools/extract-ff680w-drawing.swift)
 EpsonArtwork/
 

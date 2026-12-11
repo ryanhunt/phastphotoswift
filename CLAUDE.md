@@ -3,7 +3,8 @@
 Guidance for AI coding agents (and humans) working on phastphotoswift: Swift packages for the Epson FastFoto
 FF-680W scanner, ported from the Python project [ffscan](https://github.com/eg7eg7/ffscan). It is a
 library for iOS, iPadOS and macOS apps, with no UI. Read docs/DEVELOPER-GUIDE.md for the API (README.md is the short overview, in Simple Technical English) and docs/PROTOCOL.md before
-touching scanner code; docs/ROADMAP.md lists what is ported and what is next.
+touching scanner code; docs/ROADMAP.md lists what is ported and what is next. On Windows (no Swift build), only
+docs/WINDOWS-BUTTON-CAPTURE.md applies: capturing the scanner's buttons with USBPcap and Wireshark.
 
 ## Ground rules
 
