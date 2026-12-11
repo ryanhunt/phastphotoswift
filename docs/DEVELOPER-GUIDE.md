@@ -132,7 +132,42 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
   stops at the end of each print and trims each side to it; such pages have `hardwareCropped` set, and
   `PrintPipeline` does not crop them again. Without it, firmware 18.60 returns 36 in pages with the grey backing
   (and a stack stops after one print); crop those with `AutoCrop`.
-- **FF-680W only.** Discovery lists only FF-680W scanners by default, and `open()` checks the model in `INFO`.
+- **Models.** Discovery lists the Epson ESC/I-2 models in `ScannerModel.all` by default, and `open()` checks the
+  model in `INFO` against the same list. Only the FF-680W has been tested: see below.
+
+### Other Epson scanners (untested)
+
+`ScannerModel.all` lists 82 Epson scanners that SANE's epsonds driver drives with the same ESC/I-2 commands: the
+FF-680W, WorkForce DS and ES document scanners, RapidReceipt RR scanners and some all-in-ones. The package accepts
+them over Wi-Fi and USB, but **only the FF-680W has been tried**. Tell your users so:
+
+```swift
+try await ScannerSession.withSession(transport: transport) { session in
+    if let notice = await session.model?.untestedNotice { show(notice) }  // nil for the FF-680W
+    // ...
+}
+```
+
+To accept the tested model only, as before:
+
+```swift
+let scanners = ScannerDiscovery.scanners(filter: .ff680w)
+let session = ScannerSession(transport: transport, requiredModel: "FF-680W")
+```
+
+- **What differs per model.** `ScannerSession` lowers `#BSZ` to `ScannerModel.maximumBlockSize` (256 KiB on the
+  small portable scanners). On the DS-1610, DS-1630 and DS-1660W side B of a duplex scan comes out upside down
+  (`backSideUpsideDown`): turn it yourself. All-in-ones report `PID` and their USB product ID as `#PRD`
+  (`PID 1135`), so `session.model` is the first of the models that share it.
+- **Feeder only.** A scanner whose `INFO` lists no feeder (an all-in-one with only a flatbed) can be queried, but
+  `scan` throws `noDocumentFeeder`.
+- **Settings are the FF-680W's.** `ScanSettings` checks the FF-680W's resolutions and 8.5 in feeder; read another
+  model's `capabilities()` to see what it takes. `PrintPipeline` is made for photo prints.
+- **USB.** On a Mac the transport looks for every listed product ID, claims the first vendor-specific interface and
+  reads its endpoints from the descriptors. The iPad driver matches interface 0 of the listed product IDs, so an
+  all-in-one whose scanner is on another interface is not found there.
+- **Tests.** `SimulatedScanner` answers as an FF-680W; set its `infoBody` to another model's `#PRD` to test how your
+  app handles it.
 
 ### The Scan button over USB (not confirmed on hardware)
 
@@ -281,7 +316,8 @@ swift run phastphoto --usb status
 ```
 
 Pass `--host <address>` (or set `PHASTPHOTO_HOST`) to skip Bonjour. `info` hides the serial number unless you
-pass `--show-serial`; `discover --all` lists every Bonjour scanner, not only FF-680Ws.
+pass `--show-serial`; `discover` marks models that are not tested, and `discover --all` lists every Bonjour scanner,
+not only the ESC/I-2 models. With an untested model, `info`, `status`, `capa` and `scan` print a note saying so.
 
 `--usb button` prints what the scanner's buttons send on USB until Ctrl-C (the hardware check for the Scan button;
 it sends the scanner nothing). `--seconds N` ends it after N seconds. `--session` listens with the scanner in a

@@ -11,7 +11,8 @@ import Testing
         await scanner.load(prints: [.placeholder(seed: 1), .placeholder(seed: 7)])
         let session = ScannerSession(transport: SimulatedTransport(scanner: scanner))
         try await session.open()
-        #expect(try await session.info().productName == ScannerSession.supportedModel)
+        #expect(try await session.info().productName == ScannerModel.ff680w.name)
+        #expect(await session.model == .ff680w)
         let log = OSAllocatedUnfairLock<[ScannedPage]>(initialState: [])
         let summary = try await session.scan(.photoDefaults) { page in log.withLock { $0.append(page) } }
         await session.close()

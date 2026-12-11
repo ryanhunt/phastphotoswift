@@ -119,6 +119,29 @@ private func transport(over pipes: FakePipes) -> USBTransport {
         #expect(USBTransport.bulkOut == 0x01)
         #expect(USBTransport.bulkIn == 0x82)
         #expect(transport(over: FakePipes()).pollInterval == .milliseconds(5))
+        // every listed ESC/I-2 model is looked for, the FF-680W first
+        #expect(USBTransport.productIDs.first == 0x016B && USBTransport.productIDs == ScannerModel.usbProductIDs)
+        #expect(USBEndpoints.ff680w == USBEndpoints(bulkOut: 0x01, bulkIn: 0x82, interruptIn: 0x83))
+    }
+
+    /// Endpoints come from the interface's descriptors (`bEndpointAddress`, `bmAttributes`): the first bulk pair and
+    /// interrupt IN, whatever their addresses. Untested on models other than the FF-680W.
+    @Test func endpointsAreReadFromTheDescriptors() {
+        #expect(USBEndpoints(choosingFrom: [(0x01, 0x02), (0x82, 0x02), (0x83, 0x03)]) == .ff680w)
+        #expect(USBEndpoints(choosingFrom: [(0x81, 0x02), (0x82, 0x01), (0x02, 0x02), (0x03, 0x02)])
+                == USBEndpoints(bulkOut: 0x02, bulkIn: 0x81, interruptIn: nil))
+        #expect(USBEndpoints(choosingFrom: [(0x83, 0x03), (0x01, 0x02)]) == nil)  // no bulk IN
+        #expect(USBEndpoints(choosingFrom: []) == nil)
+    }
+
+    /// The first vendor-specific interface, else interface 0: an all-in-one's printer (class 7) and storage (class 8)
+    /// interfaces are passed over.
+    @Test func scannerInterfaceIsTheVendorSpecificOne() {
+        #expect(USBTransport.scannerInterface(among: [(0, 0xFF)]) == 0)
+        #expect(USBTransport.scannerInterface(among: [(2, 8), (0, 7), (1, 0xFF)]) == 1)
+        #expect(USBTransport.scannerInterface(among: [(1, 7), (0, 6)]) == 0)
+        #expect(USBTransport.scannerInterface(among: [(2, 8), (1, 7)]) == 1)
+        #expect(USBTransport.scannerInterface(among: []) == nil)
     }
 
     @Test func eachChunkIsItsOwnBulkWrite() async throws {
@@ -403,6 +426,8 @@ private func transport(over pipes: FakePipes) -> USBTransport {
         #expect(interface["idVendor"] as? Int == 0x04B8 && interface["idProduct"] as? Int == 0x016B)
         let device = IOUSBHostPipes.matching("IOUSBHostDevice", interface: nil) as NSDictionary
         #expect(device["bConfigurationValue"] == nil && device["bInterfaceNumber"] == nil)
+        let other = IOUSBHostPipes.matching("IOUSBHostDevice", productID: 0x0155, interface: nil) as NSDictionary
+        #expect(other["idProduct"] as? Int == 0x0155)
     }
     #endif
 

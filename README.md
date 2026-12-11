@@ -1,6 +1,7 @@
 # phastphotoswift
 
 Swift packages for the Epson **FastFoto FF-680W** photo scanner. Use them in iOS, iPadOS and macOS apps.
+The packages also accept other Epson scanners that use the same commands (ESC/I-2), but these are not tested.
 
 The packages have no user interface. Your app supplies the interface. They are a Swift port of
 [eg7eg7/ffscan](https://github.com/eg7eg7/ffscan) (Python, MIT), which found the network protocol of the scanner.
@@ -19,7 +20,19 @@ The packages have no user interface. Your app supplies the interface. They are a
 
 This is version 0.5. Until version 1.0, a minor version (for example 0.6) can change the API.
 
-The only supported scanner is the **FastFoto FF-680W** (tested with firmware 18.60).
+We tested the packages with one scanner only: the **FastFoto FF-680W** (firmware 18.60).
+
+The packages also accept 81 other Epson scanners that use the same ESC/I-2 commands: WorkForce DS and ES document
+scanners, RapidReceipt RR scanners, and some printers with a scanner. `ScannerModel.all` has the list. The list
+comes from the epsonds driver of [SANE](https://gitlab.com/sane-project/backends). **We did not test these
+scanners, over Wi-Fi or USB.** Know these limits:
+
+- Scans with these scanners can fail.
+- The processing steps are for photo prints. They can give bad results for documents and receipts.
+- A printer with only a flatbed cannot scan. The packages use the document feeder only.
+- Over USB on an iPad, some printers with a scanner are not found.
+
+If you try one of these scanners, please open an issue and tell us the result.
 
 | Path | Tested on a real scanner |
 |---|---|

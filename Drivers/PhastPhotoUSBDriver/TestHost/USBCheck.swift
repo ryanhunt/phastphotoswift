@@ -56,6 +56,7 @@ final class USBCheck: ObservableObject {
             let info = try await session.info()
             // displayFields hides the serial number
             for (key, value) in info.displayFields() { self.log("INFO \(key): \(value)") }
+            if let notice = info.model?.untestedNotice { self.log("note: \(notice)") }
             let status = try await session.status()
             self.log("STATUS: \(status) (\(status.friendlyMessage))")
         }

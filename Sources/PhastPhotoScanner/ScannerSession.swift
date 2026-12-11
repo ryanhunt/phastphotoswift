@@ -3,6 +3,10 @@ import PhastPhotoProtocol
 
 /// An ESC/I-2 session with a scanner: query it, and scan everything in the feeder.
 ///
+/// It accepts the Epson ESC/I-2 scanners in ``ScannerModel/all`` (``ModelRequirement/listed``). Only the FastFoto
+/// FF-680W has been tested; ``model`` says which one is connected, and ``ScannerModel/untestedNotice`` what to tell
+/// people about the others.
+///
 /// ```swift
 /// guard let scanner = try await ScannerDiscovery.firstScanner() else { return }
 /// try await ScannerSession.withSession(transport: NetworkTransport(endpoint: scanner.endpoint)) { session in
@@ -26,14 +30,38 @@ import PhastPhotoProtocol
 /// system suspends in the background; a print stopped mid-page jams the scanner. Keep the screen awake
 /// while scanning and use ``stopAfterCurrentPrint()`` rather than a hard cancel when you can.
 public actor ScannerSession {
-    /// The only model this package drives.
+    /// The model this package was tested with.
+    @available(*, deprecated, message: "Use ScannerModel.ff680w.name; other ESC/I-2 models are listed in ScannerModel.all")
     public static let supportedModel = "FF-680W"
+
+    /// Which scanners ``open()`` accepts, by the model `INFO` reports (`#PRD`). A string literal means
+    /// ``exactly(_:)`` and `nil` means ``unchecked``, so `requiredModel: "FF-680W"` and `requiredModel: nil` read as before.
+    public enum ModelRequirement: Hashable, Sendable, ExpressibleByStringLiteral, ExpressibleByNilLiteral {
+        /// Any model in ``ScannerModel/all`` (the default). Only the FF-680W has been tested.
+        case listed
+        /// This `#PRD` only, such as `"FF-680W"`.
+        case exactly(String)
+        /// No check, and no `INFO` while opening.
+        case unchecked
+
+        public init(stringLiteral value: String) { self = .exactly(value) }
+        public init(nilLiteral: ()) { self = .unchecked }
+
+        /// Whether a scanner reporting `productName` passes.
+        public func accepts(_ productName: String?) -> Bool {
+            switch self {
+            case .listed: productName.map { !ScannerModel.reporting(productName: $0).isEmpty } ?? false
+            case .exactly(let name): productName == name
+            case .unchecked: true
+            }
+        }
+    }
 
     public nonisolated let transport: any ScannerTransport
     /// How long a running scan may go without any data before it fails.
     public nonisolated let pollTimeout: Duration
-    /// The `INFO` `#PRD` the scanner must report after ``open()``; `nil` skips the check.
-    public nonisolated let requiredModel: String?
+    /// Which `INFO` `#PRD` the scanner must report after ``open()``.
+    public nonisolated let requiredModel: ModelRequirement
     public private(set) var isOpen = false
     /// Whether a scan owns the session. Other commands throw ``ScannerError/sessionBusy`` meanwhile.
     public private(set) var isScanning = false
@@ -46,7 +74,7 @@ public actor ScannerSession {
     private var wireWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(transport: any ScannerTransport, pollTimeout: Duration = .seconds(60),
-                requiredModel: String? = ScannerSession.supportedModel) {
+                requiredModel: ModelRequirement = .listed) {
         self.transport = transport
         self.pollTimeout = pollTimeout
         self.requiredModel = requiredModel
@@ -59,7 +87,7 @@ public actor ScannerSession {
     @discardableResult
     public static func withSession<T>(
         transport: any ScannerTransport,
-        requiredModel: String? = ScannerSession.supportedModel,
+        requiredModel: ModelRequirement = .listed,
         isolation: isolated (any Actor)? = #isolation,
         _ body: (ScannerSession) async throws -> T
     ) async throws -> T {
@@ -75,7 +103,7 @@ public actor ScannerSession {
         }
     }
 
-    /// Connect, claim the scanner, switch it to ESC/I-2, and check that it is an FF-680W (`INFO` `#PRD`;
+    /// Connect, claim the scanner, switch it to ESC/I-2, and check its model against ``requiredModel`` (`INFO` `#PRD`;
     /// throws ``ScannerError/unsupportedModel(_:)`` and releases the scanner otherwise).
     public func open() async throws {
         guard !isOpen else { return }
@@ -84,9 +112,9 @@ public actor ScannerSession {
             let ack = try await transport.transfer([ESCI2.enterCommandMode], replyLength: 1)
             guard ack == Data([ESCI2.acknowledge]) else { throw ScannerError.didNotEnterCommandMode }
             isOpen = true
-            if let requiredModel {
+            if requiredModel != .unchecked {
                 let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
-                guard info.productName == requiredModel else { throw ScannerError.unsupportedModel(info.productName) }
+                guard requiredModel.accepts(info.productName) else { throw ScannerError.unsupportedModel(info.productName) }
                 cachedInfo = info
             }
         } catch {
@@ -170,7 +198,11 @@ public actor ScannerSession {
         return ESCI2Fields(parsing: try await exchange(command, allowDuringScan: false).body)
     }
 
-    /// The scanner's `INFO`; read once after ``open()`` when ``requiredModel`` is set.
+    /// The listed model connected, from the `INFO` read by ``open()``. `nil` before then, with
+    /// ``ModelRequirement/unchecked``, or for a model not in ``ScannerModel/all``.
+    public var model: ScannerModel? { cachedInfo?.model }
+
+    /// The scanner's `INFO`; read once by ``open()`` unless ``requiredModel`` is ``ModelRequirement/unchecked``.
     public func info() async throws -> ScannerInfo {
         if let cachedInfo { return cachedInfo }
         return ScannerInfo(fields: try await query(.info))
@@ -192,12 +224,18 @@ public actor ScannerSession {
     /// cancelled on the scanner (`CAN `) and the error is rethrown; that is a hard cancel, and quitting
     /// mid-page can jam the scanner. To stop cleanly call ``stopAfterCurrentPrint()``.
     ///
-    /// Throws ``ScannerError/sessionBusy`` if a scan is already running on this session.
+    /// Throws ``ScannerError/sessionBusy`` if a scan is already running on this session, and
+    /// ``ScannerError/noDocumentFeeder(_:)`` if `INFO` lists no feeder (an all-in-one with only a flatbed).
+    ///
+    /// ``ScanSettings/blockSize`` is lowered to the connected model's ``ScannerModel/maximumBlockSize``.
     @discardableResult
     public func scan(_ settings: ScanSettings, onPage: @Sendable (ScannedPage) async throws -> Void) async throws -> ScanSummary {
         guard isOpen else { throw ScannerError.notConnected }
         guard !isScanning else { throw ScannerError.sessionBusy }
         try settings.validate()
+        if let info = cachedInfo, !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
+        var settings = settings
+        if let limit = model?.maximumBlockSize, let size = settings.blockSize, size > limit { settings.blockSize = limit }
         isScanning = true
         stopRequested = false
         abortRequested = false

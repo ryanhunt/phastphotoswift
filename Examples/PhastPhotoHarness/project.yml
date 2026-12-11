@@ -36,7 +36,7 @@ targets:
         CFBundleDisplayName: PhastPhoto Harness
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSLocalNetworkUsageDescription: Finds and talks to your Epson FastFoto FF-680W scanner on the local network.
+        NSLocalNetworkUsageDescription: Finds and talks to your Epson scanner on the local network.
         NSBonjourServices:
           - _scanner._tcp
         UIFileSharingEnabled: true

@@ -1,7 +1,9 @@
 import Foundation
 import Network
+import PhastPhotoProtocol
 
-/// A scanner advertising Bonjour `_scanner._tcp` (the FF-680W announces itself as "EPSON FF-680W", port 1865).
+/// A scanner advertising Bonjour `_scanner._tcp` (the FF-680W announces itself as "EPSON FF-680W", port 1865;
+/// SANE's epsonds backend finds the other ESC/I-2 models the same way).
 public struct DiscoveredScanner: Hashable, Sendable {
     /// The Bonjour instance name.
     public let name: String
@@ -25,6 +27,8 @@ public struct DiscoveredScanner: Hashable, Sendable {
 
     /// Model from the TXT record (`mdl`), such as `FF-680W`.
     public var model: String? { txtRecord["mdl"] }
+    /// The listed ESC/I-2 model this is, from ``model``; `nil` for any other scanner.
+    public var knownModel: ScannerModel? { model.flatMap(ScannerModel.named) }
     /// `scannerAvailable` from the TXT record, if present.
     public var isAvailable: Bool? { txtRecord["scannerAvailable"].map { $0 == "1" } }
     public var isEpson: Bool { name.uppercased().contains("EPSON") }
@@ -62,11 +66,15 @@ public enum DiscoveryError: Error, Sendable, LocalizedError {
 public enum ScannerDiscovery {
     public static let serviceType = "_scanner._tcp"
     /// The TXT `mdl` value of the FF-680W.
+    @available(*, deprecated, message: "Use ScannerModel.ff680w.name; other ESC/I-2 models are listed in ScannerModel.all")
     public static let supportedModel = "FF-680W"
 
     /// Which advertised scanners to list.
     public enum ModelFilter: Hashable, Sendable {
-        /// TXT `mdl == "FF-680W"` (the default): the only model this package drives.
+        /// A TXT `mdl` in ``ScannerModel/all`` (the default): the ESC/I-2 scanners this package drives. Only the
+        /// FF-680W has been tested.
+        case supported
+        /// TXT `mdl == "FF-680W"`: the tested model only.
         case ff680w
         /// Any Epson scanner.
         case epson
@@ -75,7 +83,8 @@ public enum ScannerDiscovery {
 
         public func matches(_ scanner: DiscoveredScanner) -> Bool {
             switch self {
-            case .ff680w: scanner.model == ScannerDiscovery.supportedModel
+            case .supported: scanner.knownModel != nil
+            case .ff680w: scanner.model == ScannerModel.ff680w.name
             case .epson: scanner.isEpson
             case .all: true
             }
@@ -83,11 +92,12 @@ public enum ScannerDiscovery {
     }
 
     /// The scanners currently on the network, updated as they come and go. Browsing stops when the
-    /// consuming task ends or is cancelled. Only FF-680W scanners are listed unless `filter` says otherwise.
+    /// consuming task ends or is cancelled. Only the models in ``ScannerModel/all`` are listed unless `filter` says
+    /// otherwise.
     ///
     /// On iOS the first browse shows the local network permission prompt. If it is refused the stream
     /// throws ``DiscoveryError/localNetworkDenied`` (other `.waiting` states throw ``DiscoveryError/waiting(_:)``).
-    public static func scanners(filter: ModelFilter = .ff680w) -> AsyncThrowingStream<[DiscoveredScanner], Error> {
+    public static func scanners(filter: ModelFilter = .supported) -> AsyncThrowingStream<[DiscoveredScanner], Error> {
         AsyncThrowingStream { continuation in
             let browser = NWBrowser(for: .bonjourWithTXTRecord(type: serviceType, domain: nil), using: NWParameters())
             browser.browseResultsChangedHandler = { results, _ in
@@ -114,8 +124,9 @@ public enum ScannerDiscovery {
         scanners(filter: epsonOnly ? .epson : .all)
     }
 
-    /// The first scanner found (an FF-680W unless `filter` says otherwise), or `nil` if none appears within `timeout`.
-    public static func firstScanner(timeout: Duration = .seconds(3), filter: ModelFilter = .ff680w) async throws -> DiscoveredScanner? {
+    /// The first scanner found (a listed ESC/I-2 model unless `filter` says otherwise), or `nil` if none appears
+    /// within `timeout`.
+    public static func firstScanner(timeout: Duration = .seconds(3), filter: ModelFilter = .supported) async throws -> DiscoveredScanner? {
         try await withThrowingTaskGroup(of: DiscoveredScanner?.self) { group in
             group.addTask {
                 for try await list in scanners(filter: filter) {

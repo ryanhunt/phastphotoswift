@@ -41,7 +41,11 @@ extension USBPipes {
 /// mid-scan, still queued in the scanner. Pipes throw it; ``USBTransport`` turns it into a reset or an error.
 struct USBStaleData: Error {}
 
-/// USB transport for the FF-680W: ESC/I-2 as raw bulk transfers, no "IS" framing and no lock.
+/// USB transport for Epson's ESC/I-2 scanners: raw bulk transfers, no "IS" framing and no lock.
+///
+/// It looks for the USB product IDs of every model in ``ScannerModel/all`` (``productIDs``), the FF-680W's first.
+/// Only the FF-680W has been tried on USB. For the others the interface is picked by its class
+/// (``scannerInterface(among:)``) and the endpoints are read from its descriptors, which is untested.
 ///
 /// Ports `_usb_device`, `_enter_usb`, `_xfer` and `command` (upstream ff680w.py:504-515, 567-630, commit a041a3f).
 ///
@@ -58,14 +62,18 @@ struct USBStaleData: Error {}
 /// Pro, for info, status and scans; on the Mac also a cancel and recovery after a session killed mid-page (29 Nov
 /// 2026). The framing (``transfer(_:replyLength:)``) is unit tested with a fake.
 public actor USBTransport: ScannerTransport {
-    public static let vendorID = 0x04B8
-    public static let productID = 0x016B
+    public static let vendorID = ScannerModel.epsonVendorID
+    /// The FF-680W's product ID.
+    public static let productID = ScannerModel.ff680w.usbProductID
+    /// The product IDs looked for: every listed model's (``ScannerModel/usbProductIDs``), the FF-680W's first.
+    public static let productIDs = ScannerModel.usbProductIDs
+    /// The FF-680W's scanner interface, and the fallback when a device's interfaces can't be listed.
     public static let interfaceNumber = 0
-    /// Bulk OUT endpoint address.
+    /// The FF-680W's bulk OUT endpoint address. Other models' are read from the interface's descriptors.
     public static let bulkOut: UInt8 = 0x01
-    /// Bulk IN endpoint address.
+    /// The FF-680W's bulk IN endpoint address.
     public static let bulkIn: UInt8 = 0x82
-    /// Interrupt IN endpoint address: the buttons (``scanButtonEvents()``).
+    /// The FF-680W's interrupt IN endpoint address: the buttons (``scanButtonEvents()``).
     public static let interruptIn: UInt8 = 0x83
     public static let buttonUnsupportedMessage = "The scanner's buttons can be read over USB on a Mac only."
 
@@ -107,7 +115,7 @@ public actor USBTransport: ScannerTransport {
     private var awaitingFirstTransfer = false
 
     #if os(macOS)
-    /// The scanner on USB (VID `0x04B8`, PID `0x016B`).
+    /// The first scanner on USB with a listed product ID (vendor `0x04B8`; the FF-680W's `0x016B` is tried first).
     public init(timeout: Duration = .seconds(60)) {
         self.init(timeout: timeout, settleDelay: .seconds(2)) { try await IOUSBHostPipes.claim(timeout: timeout) }
     }
@@ -136,8 +144,8 @@ public actor USBTransport: ScannerTransport {
     #if os(macOS)
     /// Whether a scanner is plugged in (without claiming it).
     public static func isScannerPresent() -> Bool {
-        guard let service = IOUSBHostPipes.findService(IOUSBHostPipes.deviceMatching()) else { return false }
-        IOObjectRelease(service)
+        guard let device = IOUSBHostPipes.findDevice() else { return false }
+        IOObjectRelease(device.service)
         return true
     }
     #else
@@ -385,6 +393,46 @@ final class TracingPipes: USBPipes {
     }
 }
 
+// MARK: - Interface and endpoints
+
+/// The endpoints of a scanner's interface: bulk OUT and IN for commands and images, and an interrupt IN for the
+/// buttons when there is one.
+struct USBEndpoints: Equatable, Sendable {
+    var bulkOut: UInt8
+    var bulkIn: UInt8
+    var interruptIn: UInt8?
+
+    init(bulkOut: UInt8, bulkIn: UInt8, interruptIn: UInt8?) {
+        self.bulkOut = bulkOut
+        self.bulkIn = bulkIn
+        self.interruptIn = interruptIn
+    }
+
+    /// The FF-680W's, and the fallback when an interface's descriptors can't be read.
+    static let ff680w = USBEndpoints(bulkOut: USBTransport.bulkOut, bulkIn: USBTransport.bulkIn, interruptIn: USBTransport.interruptIn)
+
+    /// The first bulk OUT, bulk IN and interrupt IN among `endpoints` (`bEndpointAddress`, `bmAttributes`), in
+    /// descriptor order; `nil` without both bulk endpoints.
+    init?(choosingFrom endpoints: [(address: UInt8, attributes: UInt8)]) {
+        func first(type: UInt8, input: Bool) -> UInt8? {
+            endpoints.first { $0.attributes & 0x03 == type && ($0.address & 0x80 != 0) == input }?.address
+        }
+        guard let out = first(type: 2, input: false), let bulkIn = first(type: 2, input: true) else { return nil }
+        self.init(bulkOut: out, bulkIn: bulkIn, interruptIn: first(type: 3, input: true))
+    }
+}
+
+extension USBTransport {
+    /// The interface to claim among a device's (number, `bInterfaceClass`): the first vendor-specific one (class
+    /// `0xFF`), else interface 0, else the first. An all-in-one also has printer (and storage) interfaces of standard
+    /// classes, so its scanner's is most likely the vendor-specific one; that is a guess, untested. The FF-680W's
+    /// scanner interface is 0.
+    static func scannerInterface(among interfaces: [(number: Int, interfaceClass: Int)]) -> Int? {
+        let sorted = interfaces.sorted { $0.number < $1.number }
+        return (sorted.first { $0.interfaceClass == 0xFF } ?? sorted.first { $0.number == 0 } ?? sorted.first)?.number
+    }
+}
+
 // MARK: - IOUSBHost
 
 #if os(macOS)
@@ -397,6 +445,7 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     private var outPipe: IOUSBHostPipe?
     private var inPipe: IOUSBHostPipe?
     private var buttonPipe: IOUSBHostPipe?
+    private var endpoints = USBEndpoints.ff680w
 
     private struct ButtonRequest: @unchecked Sendable {
         let pipe: IOUSBHostPipe
@@ -417,20 +466,25 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         return pipes
     }
 
-    static func deviceMatching() -> CFDictionary {
-        matching("IOUSBHostDevice", interface: nil)
+    /// The first plugged-in scanner with a listed product ID (``USBTransport/productIDs``, the FF-680W's first),
+    /// and that ID. The caller releases the service.
+    static func findDevice() -> (service: io_service_t, productID: Int)? {
+        for id in USBTransport.productIDs {
+            if let service = findService(matching("IOUSBHostDevice", productID: id, interface: nil)) { return (service, id) }
+        }
+        return nil
     }
 
-    /// The scanner's only configuration.
+    /// The FF-680W's only configuration.
     static let configurationValue = 1
 
-    /// A matching dictionary for the scanner (`interface` nil) or one of its interfaces. USB matching only accepts
+    /// A matching dictionary for a scanner (`interface` nil) or one of its interfaces. USB matching only accepts
     /// whole key combinations: for an interface, vendor, product, interface number **and** configuration value.
     /// Without `bConfigurationValue` nothing matches (seen on macOS 27, 29 Nov 2026).
-    static func matching(_ className: String, interface: Int?) -> CFDictionary {
+    static func matching(_ className: String, productID: Int = USBTransport.productID, interface: Int?) -> CFDictionary {
         let dict = IOServiceMatching(className) as NSMutableDictionary
         dict["idVendor"] = USBTransport.vendorID
-        dict["idProduct"] = USBTransport.productID
+        dict["idProduct"] = productID
         if let interface {
             dict["bInterfaceNumber"] = interface
             dict["bConfigurationValue"] = configurationValue
@@ -486,8 +540,11 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         let request = try await onQueue { () throws -> ButtonRequest in
             guard let interface = self.interface else { throw ScannerError.notConnected }
             if self.buttonPipe == nil {
+                guard let address = self.endpoints.interruptIn else {
+                    throw ScannerError.connectionFailed("The scanner has no button endpoint on USB.")
+                }
                 do {
-                    self.buttonPipe = try interface.copyPipe(withAddress: Int(USBTransport.interruptIn))
+                    self.buttonPipe = try interface.copyPipe(withAddress: Int(address))
                 } catch {
                     throw ScannerError.connectionFailed("The scanner's button endpoint is missing: \(error.localizedDescription)")
                 }
@@ -528,12 +585,12 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     func resetDevice() async throws {
         try await onQueue {
             self.releaseBlocking()
-            guard let service = Self.findService(Self.deviceMatching()) else {
+            guard let found = Self.findDevice() else {
                 throw ScannerError.connectionFailed(USBTransport.notPluggedInMessage)
             }
-            defer { IOObjectRelease(service) }
+            defer { IOObjectRelease(found.service) }
             // a plain (not captured) device object is enough to send the port reset
-            let device = try IOUSBHostDevice(__ioService: service, options: [], queue: nil, interestHandler: nil)
+            let device = try IOUSBHostDevice(__ioService: found.service, options: [], queue: nil, interestHandler: nil)
             defer { device.destroy() }
             try device.reset()
         }
@@ -547,14 +604,11 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
 
     private func claimBlocking() throws {
         releaseBlocking()
-        guard let device = Self.findService(Self.deviceMatching()) else {
+        guard let device = Self.findDevice() else {
             throw ScannerError.connectionFailed(USBTransport.notPluggedInMessage)
         }
-        IOObjectRelease(device)
-        guard let service = Self.findService(Self.matching("IOUSBHostInterface", interface: USBTransport.interfaceNumber)) else {
-            // the device is there but its interface isn't published: not configured (yet), or still settling
-            throw ScannerError.connectionFailed(USBTransport.interfaceMissingMessage)
-        }
+        defer { IOObjectRelease(device.service) }
+        let service = try Self.scannerInterface(of: device)
         defer { IOObjectRelease(service) }
         let interface: IOUSBHostInterface
         do {
@@ -563,14 +617,72 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         } catch {
             throw ScannerError.connectionFailed("\(USBTransport.interfaceInUseMessage) (\(error.localizedDescription))")
         }
+        let endpoints = USBEndpoints(choosingFrom: Self.endpointDescriptors(of: interface)) ?? .ff680w
         do {
-            outPipe = try interface.copyPipe(withAddress: Int(USBTransport.bulkOut))
-            inPipe = try interface.copyPipe(withAddress: Int(USBTransport.bulkIn))
+            outPipe = try interface.copyPipe(withAddress: Int(endpoints.bulkOut))
+            inPipe = try interface.copyPipe(withAddress: Int(endpoints.bulkIn))
         } catch {
             interface.destroy()
             throw ScannerError.connectionFailed("The scanner's USB endpoints are missing: \(error.localizedDescription)")
         }
+        self.endpoints = endpoints
         self.interface = interface
+    }
+
+    /// The scanner interface of `device`: picked among its children in the registry
+    /// (``USBTransport/scannerInterface(among:)``), or interface 0 by matching when none are listed there. The caller
+    /// releases it.
+    private static func scannerInterface(of device: (service: io_service_t, productID: Int)) throws -> io_service_t {
+        let candidates = interfaces(of: device.service)
+        let number = USBTransport.scannerInterface(among: candidates.map { ($0.number, $0.interfaceClass) })
+        var chosen: io_service_t?
+        for candidate in candidates {
+            if chosen == nil, candidate.number == number { chosen = candidate.service } else { IOObjectRelease(candidate.service) }
+        }
+        if let chosen { return chosen }
+        guard let service = findService(matching("IOUSBHostInterface", productID: device.productID,
+                                                  interface: USBTransport.interfaceNumber)) else {
+            // the device is there but its interface isn't published: not configured (yet), or still settling
+            throw ScannerError.connectionFailed(USBTransport.interfaceMissingMessage)
+        }
+        return service
+    }
+
+    /// The `IOUSBHostInterface` children of `device`, with their numbers and classes. The caller releases them.
+    private static func interfaces(of device: io_service_t) -> [(service: io_service_t, number: Int, interfaceClass: Int)] {
+        var iterator: io_iterator_t = 0
+        guard IORegistryEntryGetChildIterator(device, kIOServicePlane, &iterator) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var found: [(service: io_service_t, number: Int, interfaceClass: Int)] = []
+        var child = IOIteratorNext(iterator)
+        while child != IO_OBJECT_NULL {
+            if IOObjectConformsTo(child, "IOUSBHostInterface") != 0,
+               let number = intProperty(child, "bInterfaceNumber"), let interfaceClass = intProperty(child, "bInterfaceClass") {
+                found.append((child, number, interfaceClass))
+            } else {
+                IOObjectRelease(child)
+            }
+            child = IOIteratorNext(iterator)
+        }
+        return found
+    }
+
+    private static func intProperty(_ entry: io_registry_entry_t, _ key: String) -> Int? {
+        IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
+    }
+
+    /// `bEndpointAddress` and `bmAttributes` of each endpoint of `interface`, from its descriptors.
+    static func endpointDescriptors(of interface: IOUSBHostInterface) -> [(address: UInt8, attributes: UInt8)] {
+        let configuration = interface.configurationDescriptor
+        let interfaceDescriptor = interface.interfaceDescriptor
+        var found: [(address: UInt8, attributes: UInt8)] = []
+        var current = UnsafeRawPointer(interfaceDescriptor).assumingMemoryBound(to: IOUSBDescriptorHeader.self)
+        // an interface has at most 30 endpoints besides endpoint 0: the bound only guards against a bad descriptor
+        while found.count < 32, let endpoint = IOUSBGetNextEndpointDescriptor(configuration, interfaceDescriptor, current) {
+            found.append((endpoint.pointee.bEndpointAddress, endpoint.pointee.bmAttributes))
+            current = UnsafeRawPointer(endpoint).assumingMemoryBound(to: IOUSBDescriptorHeader.self)
+        }
+        return found
     }
 
     private func releaseBlocking() {

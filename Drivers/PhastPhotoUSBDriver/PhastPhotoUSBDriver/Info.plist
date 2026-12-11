@@ -18,9 +18,9 @@
 	<string>1.0</string>
 	<!-- a kernel-style version: a build number like 3433099.287482533 stops the driver loading -->
 	<key>CFBundleVersion</key>
-	<string>21</string>
+	<string>22</string>
 	<key>OSBundleUsageDescription</key>
-	<string>Scans photos with an Epson FastFoto FF-680W connected by USB.</string>
+	<string>Scans with an Epson scanner connected by USB: the FastFoto FF-680W, and other ESC/I-2 models (untested).</string>
 	<key>IOKitPersonalities</key>
 	<dict>
 		<key>PhastPhotoUSBDriver</key>
@@ -42,6 +42,102 @@
 			<integer>1208</integer>
 			<key>idProduct</key>
 			<integer>363</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>PhastPhotoUSBUserClient</string>
+			</dict>
+		</dict>
+		<!-- The other ESC/I-2 models in ScannerModel.all (untested), interface 0. idProductArray stands in for idProduct
+		     (kUSBHostMatchingPropertyProductIDArray). An all-in-one's scanner may not be on interface 0: then it doesn't
+		     match. USBTransportTests checks this list against ScannerModel.usbProductIDs. -->
+		<key>PhastPhotoUSBDriverESCI2</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>PhastPhotoUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>idVendor</key>
+			<integer>1208</integer>
+			<key>idProductArray</key>
+			<array>
+				<integer>325</integer>	<!-- 0x0145 DS-5500, DS-6500, DS-7500 -->
+				<integer>326</integer>	<!-- 0x0146 DS-50000, DS-60000, DS-70000 -->
+				<integer>332</integer>	<!-- 0x014C DS-510 -->
+				<integer>333</integer>	<!-- 0x014D DS-560 -->
+				<integer>336</integer>	<!-- 0x0150 DS-40 -->
+				<integer>338</integer>	<!-- 0x0152 DS-760, DS-860 -->
+				<integer>340</integer>	<!-- 0x0154 DS-520 -->
+				<integer>357</integer>	<!-- 0x0165 DS-410 -->
+				<integer>364</integer>	<!-- 0x016C ES-50 -->
+				<integer>352</integer>	<!-- 0x0160 DS-70 -->
+				<integer>365</integer>	<!-- 0x016D ES-55R -->
+				<integer>366</integer>	<!-- 0x016E ES-60W, ES-60WW, ES-60WB -->
+				<integer>358</integer>	<!-- 0x0166 DS-80W -->
+				<integer>367</integer>	<!-- 0x016F ES-65WR -->
+				<integer>348</integer>	<!-- 0x015C DS-1630 -->
+				<integer>349</integer>	<!-- 0x015D DS-1610 -->
+				<integer>350</integer>	<!-- 0x015E DS-1660W -->
+				<integer>345</integer>	<!-- 0x0159 DS-310, ES-200 -->
+				<integer>354</integer>	<!-- 0x0162 DS-320 -->
+				<integer>346</integer>	<!-- 0x015A DS-360W, ES-300W -->
+				<integer>375</integer>	<!-- 0x0177 ES-300WR -->
+				<integer>385</integer>	<!-- 0x0181 ES-400II -->
+				<integer>387</integer>	<!-- 0x0183 DS-535II -->
+				<integer>388</integer>	<!-- 0x0184 DS-531 -->
+				<integer>386</integer>	<!-- 0x0182 DS-530II -->
+				<integer>389</integer>	<!-- 0x0185 ES-500WII -->
+				<integer>392</integer>	<!-- 0x0188 DS-571W -->
+				<integer>391</integer>	<!-- 0x0187 DS-575WII -->
+				<integer>390</integer>	<!-- 0x0186 DS-570WII -->
+				<integer>383</integer>	<!-- 0x017F ES-580W -->
+				<integer>359</integer>	<!-- 0x0167 DS-535 -->
+				<integer>378</integer>	<!-- 0x017A DS-535H -->
+				<integer>342</integer>	<!-- 0x0156 ES-400 -->
+				<integer>341</integer>	<!-- 0x0155 DS-530 -->
+				<integer>343</integer>	<!-- 0x0157 DS-570W, ES-500W -->
+				<integer>361</integer>	<!-- 0x0169 DS-575W -->
+				<integer>374</integer>	<!-- 0x0176 ES-500WR -->
+				<integer>403</integer>	<!-- 0x0193 ES-C220 -->
+				<integer>399</integer>	<!-- 0x018F DS-C330 -->
+				<integer>401</integer>	<!-- 0x0191 DS-C490 -->
+				<integer>408</integer>	<!-- 0x0198 DS-1730 -->
+				<integer>416</integer>	<!-- 0x01A0 DS-530X -->
+				<integer>417</integer>	<!-- 0x01A1 DS-530III -->
+				<integer>418</integer>	<!-- 0x01A2 ES-550W -->
+				<integer>419</integer>	<!-- 0x01A3 DS-785W -->
+				<integer>420</integer>	<!-- 0x01A4 ES-590W -->
+				<integer>422</integer>	<!-- 0x01A6 DS-787W -->
+				<integer>396</integer>	<!-- 0x018C RR-60 -->
+				<integer>395</integer>	<!-- 0x018B RR-70W -->
+				<integer>384</integer>	<!-- 0x0180 RR-600W -->
+				<integer>421</integer>	<!-- 0x01A5 RR-620W -->
+				<integer>2236</integer>	<!-- 0x08BC PX-M7050 Series, WF-8510 Series, WF-8590 Series -->
+				<integer>2252</integer>	<!-- 0x08CC PX-M7050FX Series, WF-R8590 Series -->
+				<integer>4430</integer>	<!-- 0x114E EW-052A Series, XP-2100 Series -->
+				<integer>4405</integer>	<!-- 0x1135 ET-2700 Series, L4150 Series -->
+				<integer>4426</integer>	<!-- 0x114A ET-M2140 Series, M2140 Series -->
+				<integer>4431</integer>	<!-- 0x114F ET-M3140 Series, M3140 Series -->
+				<integer>4419</integer>	<!-- 0x1143 L3150 Series, ET-2710 Series -->
+				<integer>4487</integer>	<!-- 0x1187 ET-2800 Series -->
+				<integer>4490</integer>	<!-- 0x118A ET-2810 Series, L3250 Series -->
+				<integer>4507</integer>	<!-- 0x119B XP-2150 Series -->
+				<integer>4529</integer>	<!-- 0x11B1 XP-2200 Series -->
+			</array>
 			<key>bConfigurationValue</key>
 			<integer>1</integer>
 			<key>bInterfaceNumber</key>

@@ -23,8 +23,11 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     /// A scan is running (or another exchange holds the wire): the session handles one exchange at a time,
     /// and a scan owns it until it ends.
     case sessionBusy
-    /// The device answered `INFO` with another model (or none): this package drives the FF-680W only.
+    /// The device answered `INFO` with a model the session doesn't accept (or none): by default, one not in
+    /// `ScannerModel.all`.
     case unsupportedModel(String?)
+    /// `INFO` lists no document feeder (an all-in-one with only a flatbed): this package scans from the feeder only.
+    case noDocumentFeeder(String?)
 
     public var errorDescription: String? {
         switch self {
@@ -45,7 +48,10 @@ public enum ScannerError: Error, Sendable, LocalizedError {
         case .emptyReply: "The scanner sent an empty reply."
         case .sessionBusy: "A scan is running on this session; wait for it to finish (or stop it) first."
         case .unsupportedModel(let model):
-            "This is \(model.map { "a \($0)" } ?? "an unknown scanner"), not an FF-680W: only the Epson FastFoto FF-680W is supported."
+            "This is \(model.map { "a \($0)" } ?? "an unknown scanner"), which this app doesn't accept. This package drives "
+                + "Epson's ESC/I-2 scanners and has been tested with the FastFoto FF-680W only."
+        case .noDocumentFeeder(let model):
+            "The \(model ?? "scanner") has no document feeder, and this package scans from the feeder only."
         }
     }
 }

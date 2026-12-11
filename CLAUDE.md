@@ -33,7 +33,7 @@ swift Tools/extract-ff680w-drawing.swift [--out EpsonArtwork]   # FF-680W line d
 
 | Path | Role |
 |---|---|
-| `Sources/PhastPhotoProtocol` | Pure wire formats, no I/O: `ISPacket`, `ScannerHello`, `ESCI2` tokens/parameters/commands/reply header, `ScanSettings` (+ `photoDefaults`, length limit), `SideMode`/`ScanSide`, `ScannerInfo`/`ScannerStatus` (+ friendly text), `JPEGHeight`, `ScanButtonEvent` (USB button packets, not confirmed on hardware: one run saw none); `SNMP` (v1 Get/GetNext in BER), `ScannerHealth` + `EpsonMIB` (OIDs) |
+| `Sources/PhastPhotoProtocol` | Pure wire formats, no I/O: `ScannerModel` (the ESC/I-2 models SANE's epsonds lists: names, USB IDs, `#PRD`, quirks; only the FF-680W tested), `ISPacket`, `ScannerHello`, `ESCI2` tokens/parameters/commands/reply header, `ScanSettings` (+ `photoDefaults`, length limit), `SideMode`/`ScanSide`, `ScannerInfo`/`ScannerStatus` (+ friendly text), `JPEGHeight`, `ScanButtonEvent` (USB button packets, not confirmed on hardware: one run saw none); `SNMP` (v1 Get/GetNext in BER), `ScannerHealth` + `EpsonMIB` (OIDs) |
 | `Sources/PhastPhotoScanner` | `ScannerTransport` protocol; `NetworkTransport` (Network.framework), `USBTransport` (macOS: IOUSBHost; iPadOS: `DriverKitPipes` through the driver extension; both behind a fakeable pipes protocol), `ScannerConnection` (pick a transport); `ScannerDiscovery` (Bonjour, FF-680W filter), `SubnetProbe`; `ScannerSession` (actor: serialised exchanges, model check, scan loop, graceful stop); `RawSpool`, `PrintAssembler`, `ScannerWatch`; `ScannerHealthReader` (SNMP over UDP, `SNMPClient`, no lock) |
 | `Sources/PhastPhotoImaging` | No Vision. `RGBImage` (R,G,B bytes, stored orientation, ICC kept) and `JPEGWriting` (derived JPEGs keep metadata); crop: `PhotoBox` → `PhotoQuad` → `AutoCrop` (+ `CropSampling`); `InkFraction`; `BackText`, `PenInk` (lone words in pen, not in ffscan); `Duplicates`/`DuplicateIndex` (Pillow-compatible Lanczos in `DuplicatesResample`); `Enhance`/`EnhancedCopy` (Pillow arithmetic by hand); `PhotoMetadata`, `PhotoOrientation` (lossless); `FastFotoImport` |
 | `Sources/PhastPhotoVision` | Apple Vision, depends on Imaging: `BackReader`, `BackPolicy`, `AutoRotation`, `EyeFinder`, `VisionSupport` (timeouts, `VisionWarmUp`). Pure decision functions are separate from Vision calls so they can be unit tested |
@@ -70,6 +70,11 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
   `#ACQ` height (36 in) and a stack stops after one print. `ScanSettings.hardwareCrop` is on by default; its pages
   (`ScannedPage.hardwareCropped`) have no backing, so the pipeline must not crop them in software. (ffscan, on
   newer firmware, found `CRP ` a no-op and never sends it.)
+
+- **Other ESC/I-2 models are accepted but untested.** `ScannerModel.all` (82 models, from SANE's epsonds backend:
+  facts only, never its GPL code) drives discovery, the session's model check and USB matching. Never call them
+  supported or tested in docs; set `isTested` on a model only after a hardware run. Keep the iPad driver's
+  `idProductArray` in step with the list (`ScannerModelTests` checks it).
 
 ## Conventions
 

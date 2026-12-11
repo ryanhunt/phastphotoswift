@@ -133,8 +133,8 @@ final class HarnessModel {
         browseTask?.cancel()
         scanners = []
         discovery = .browsing
-        let filter: ScannerDiscovery.ModelFilter = allModels ? .all : .ff680w
-        log("browsing \(ScannerDiscovery.serviceType) (\(allModels ? "all models" : "FF-680W only"))")
+        let filter: ScannerDiscovery.ModelFilter = allModels ? .all : .supported
+        log("browsing \(ScannerDiscovery.serviceType) (\(allModels ? "all models" : "Epson ESC/I-2 models"))")
         browseTask = Task {
             do {
                 for try await list in ScannerDiscovery.scanners(filter: filter) {
@@ -215,6 +215,7 @@ final class HarnessModel {
             self.infoFields = info.displayFields(showSerial: false).map { InfoField(key: $0.key, value: $0.value) }
             self.log("info: \(info.productName ?? "?"), firmware \(info.firmwareVersion ?? "?"), "
                 + "optical \(info.opticalResolution.map { "\($0) dpi" } ?? "?")")
+            if let notice = info.model?.untestedNotice { self.log("note: \(notice)") }
         }
     }
 
