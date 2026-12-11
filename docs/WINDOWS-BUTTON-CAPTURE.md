@@ -4,6 +4,13 @@ The plan for the open item in [PLAN.md](PLAN.md) 13.1: find out how a press of t
 the computer, by recording what Epson's own software does on Windows, and then correct `ScanButtonEvent` and
 `USBTransport.scanButtonEvents()` to match.
 
+**Result (11 Dec 2026):** runs 0, 3, 5 and 6 were done over USB, and the answer is outcome C in section 9: Start
+sends `01 01 00 00 00 00 00 00` on `0x83` with nothing sent first. The findings are in [PROTOCOL.md](PROTOCOL.md)
+(USB, "What Epson's software does on Windows") and [PLAN.md](PLAN.md) 13.1. Still open: Stop during a scan
+(run 5 with a taller stack) and Wi-Fi (run 8). Two practical notes from that day: the scanner's root hub can
+change after a restart of Windows, and the USBPcap UAC prompt must be accepted within about 30 s or tshark gives
+up, so start captures from an administrator terminal.
+
 It is written so that a person, or a Claude Code session on the Windows PC with a person at the scanner, can follow
 it step by step. Nothing here needs Swift or a build: on Windows, only this file applies. Expect about two hours,
 most of it installing software.

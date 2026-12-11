@@ -62,7 +62,9 @@ Probed on 28 November 2026 against one FF-680W on Wi-Fi (firmware 18.60.SP14P2),
 - SANE's `epsonds` backend (GPL; facts only) never enters maintenance mode and reads no counters. Its `STAT`
   handler knows `#ERR` `ADF PE` and `ADF OPN` only.
 - A public FF-680W project ([welbow/epsonscan2-docker](https://github.com/welbow/epsonscan2-docker)) reports the
-  scan button as 8-byte packets on USB interrupt endpoint `0x83`, and a 10-minute default sleep timer.
+  scan button as 8-byte packets on USB interrupt endpoint `0x83`, and a 10-minute default sleep timer. (Both
+  since seen in a Windows USB capture, 11 Dec 2026: the Start packet, and `#SAVd010` in maintenance `RESA`.
+  See 13.1.)
 
 **Guesswork**
 
@@ -359,6 +361,14 @@ resolution. Judge that on real handwritten backs (10.4), not on these marks.
   treat it as "not supported"); the wait after `FIN ` over the network is unknown (start at 500 ms); whether
   counters agree with SNMP's; whether inquiry mode (FS Y) would let `STAT` run without the lock is a separate
   question, not needed here.
+- **Seen on the wire** (11 Dec 2026, a USB capture of Epson's software on Windows, firmware 18.60; PROTOCOL.md,
+  USB, "What Epson's software does on Windows"): the firmware accepts FS Z (`06`), and the order is as the
+  source says, with one addition: a `PARA` with `#D&T` (set the clock) between maintenance `CAPA` and `RESA`.
+  `RESA` with no parameter block returned `#ADF` `SCNT`, `DCNT`, `CCNT`, `LMP1`, `LMP2`, `JAM `, `DFUS`, `DFLN`,
+  `FATL`, `RKIT`, `SPDC`, `ORGM`, `TOPF`, `TOPB`, `MAGF`, `DENB`, then `#ERR`, `#SAV`, `#POF`, `#D&T`, `#GLS`,
+  `#PNC`, `#BSZ`: no `PURL`, `SPAD`, `RTRL` or `CLN `. Maintenance `INFO` has `RKIT`/`rkit` only, as expected.
+  Over USB there was no wait after `FIN ` (the next `1C 5x` followed within 1 to 30 ms). The [HW] steps above
+  are still to be run with this package's own code.
 
 **11.6 Writes: reset the roller counter, set the timers.** *Not planned; needs a decision.* Epson's source sets
 these with `PARA` in maintenance mode, and has an administrator lock (`#als`) with a password hash. A library
@@ -388,14 +398,18 @@ scan each with the owner present. `EJCT`, `#CMX` and `#GMT` are not worth a pack
 
 **12.4 `EXI ` extended information** [HW]. `INFO` carries `#EXI`, and Epson's driver sends an `EXI ` command and
 parses the body as JSON. Unknown contents; one read-only command, same 64-byte header rule. Try it in 11.5's
-USB session; write a parser only if it holds something 11.x lacks.
+USB session; write a parser only if it holds something 11.x lacks. Contents on firmware 18.60 (Windows capture,
+11 Dec 2026, sent in inquiry mode by Epson's software): two lists by resolution, `NormalSpeedLength` and
+`MaxLength`; the JSON is in PROTOCOL.md.
 
 ## Phase 13: later (ROADMAP "Later")
 
 **13.1 Scan button over USB** [HW]. Started (December 2026), nothing checked on hardware: `ScanButtonEvent`,
 `USBTransport.scanButtonEvents()` on macOS (IOUSBHost interrupt read, no timeout, ended by an abort) and
 `phastphoto --usb button` to print the raw packets, tested with fake pipes. First hardware run (11 Dec 2026, a Mac on macOS 27, firmware 18.60): the endpoint opened, and **no packet arrived** in 75 s with the scanner idle or in 60 s inside a session (after `1C 58` and `INFO`), with Start and Stop pressed once in each. The scanner was not at rest: its Wi-Fi and AP lights were flashing in turn and `INFO` carried `#nrdBUSY`, so it was repeated the same day with the scanner settled and back on Wi-Fi: again **no packet**, in 45 s idle and 45 s in a session, with several presses of Start and Stop. A third run polled `STAT` every 100 ms beside the listener (`--status`) for 120 s while Start, Stop, slow mode and double-feed skip were pressed: no packet, and `STAT` stayed `#ERR ADF PE` (feeder empty) throughout, with no `#PB `. So on firmware 18.60 a press reaches the computer neither as an unprompted interrupt packet nor in `STAT`; Epson's software must ask for it some other way. The first version of the read used a synchronous `sendIORequest` on the interrupt pipe: with a bulk transfer beside it, every IOUSBHost call on the interface blocked (the abort too) and the process could not be killed for minutes. It now uses `enqueueIORequest` with every call on one queue, and listening beside status polls works.
-Open: a USB capture of Epson's software on Windows while each of the seven front buttons is pressed (and a network capture for Wi-Fi), then correct the code to match (the step-by-step plan is [WINDOWS-BUTTON-CAPTURE.md](WINDOWS-BUTTON-CAPTURE.md)); the driver selector for iPadOS; `ScannerWatch` starting on Start.
+**The Windows capture (11 Dec 2026, Windows 11, firmware 18.60, USBPcap; details in PROTOCOL.md, USB, "What Epson's software does on Windows")** gave outcome C of [WINDOWS-BUTTON-CAPTURE.md](WINDOWS-BUTTON-CAPTURE.md), "nothing special": Start completes a read on `0x83` with `01 01 00 00 00 00 00 00` (seven presses, one packet each, none on release), and nothing is sent to the scanner first: Windows' own driver queues the read about 1 s after enumeration and Epson's software only reacts to the event. So the sentence above, "Epson's software must ask for it some other way", is wrong, and `ScanButtonEvent`'s Start bytes are right. Only Start is reported: Stop, slow mode, double feed skip and the Wi-Fi buttons sent nothing with the scanner idle. The first press after sleep sends nothing and only wakes the scanner (confirmed once on purpose; presses up to 5.5 minutes after the last USB traffic were reported, one about 8 minutes after was not). The endpoint's `wMaxPacketSize` is 8. The scanner has a second interface (`0x08`/`0x89`) that nothing used.
+So the Mac's read is what to fix. To check there, in this order: (1) was the scanner asleep at the first press, and were later presses within a few minutes of USB traffic; (2) the read length (8, not 64) and that the read is queued before the press; (3) that interface 0 is the one opened, in configuration 1; (4) whether the session's own `IMG ` probe and `1C 58` on open change anything (Windows had the read waiting with no ESC/I-2 traffic at all).
+Open: the Mac run above; Stop while a scan runs (needs a stack of about 10 blank sheets); a network capture for the button over Wi-Fi (run 8 of the capture plan); the driver selector for iPadOS; `ScannerWatch` starting on Start.
 New evidence makes this tractable: a public project reports 8-byte packets
 on interrupt endpoint `0x83`, `01 01 00 00 00 00 00 00` for Start and `02 00 …` for Stop, and that the first press
 after sleep only wakes the scanner. Files: `USBTransport.swift` (an `AsyncStream` of button events from the

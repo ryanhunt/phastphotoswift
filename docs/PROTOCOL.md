@@ -177,7 +177,7 @@ full 8.5″ width, with the height as the longest photo you expect.
 ## USB
 
 The same ESC/I-2 commands, as raw bytes on interface 0's bulk endpoints (OUT `0x01`, IN `0x82`; `0x83` is an
-interrupt endpoint, most likely the scan button). There is no "IS" framing and no lock: claim the interface,
+interrupt endpoint that carries the Start button, see below). There is no "IS" framing and no lock: claim the interface,
 send `1C 58` and read the `06`, then commands as above, reading exactly the bytes expected (64-byte header,
 then the body).
 
@@ -205,6 +205,81 @@ then the body).
 - **A cancel** (`CAN ` between `IMG ` polls) stops a stack within a page, with no jam.
 - Measured at 600 dpi: each side's data arrives in ~0.3 s of transfer, against ~4.5 s over Wi-Fi. A print then
   takes ~6.5 s, the scanner's own speed, for one side or both.
+
+### What Epson's software does on Windows (USB capture)
+
+Recorded with USBPcap and Wireshark on 11 Dec 2026: Windows 11, firmware 18.60, Epson Scan 2 6.7.71, Epson Event
+Manager 3.11.85, Epson FastFoto 2.1.20. The method is in [WINDOWS-BUTTON-CAPTURE.md](WINDOWS-BUTTON-CAPTURE.md).
+The capture files are not in the repository (they hold the serial number and scanned pages).
+
+**Descriptors.** USB 3.1, one configuration, two interfaces, each with one alternate setting:
+
+| Interface | Class / subclass / protocol | Endpoint | Type | `wMaxPacketSize` | `bInterval` |
+|---|---|---|---|---|---|
+| 0 | `FF` / `FF` / `FF` | `0x01` OUT | bulk | 1024 | 0 |
+| 0 | `FF` / `FF` / `FF` | `0x82` IN | bulk | 1024 | 0 |
+| 0 | `FF` / `FF` / `FF` | `0x83` IN | interrupt | 8 | 11 |
+| 1 | `FF` / `AA` / `01` | `0x08` OUT | bulk | 1024 | 0 |
+| 1 | `FF` / `AA` / `01` | `0x89` IN | bulk | 1024 | 0 |
+
+Windows binds interface 0 to its scanner driver (`usbscan`, device "EPSON FF-680W") and interface 1 to WinUSB
+(device "EPSON Utility"). Nothing used interface 1 in any capture, not even the firmware updater.
+
+**The Start button.**
+
+- A press of Start completes a read on `0x83` with 8 bytes: `01 01 00 00 00 00 00 00`. Seen seven times. There
+  is one packet for each press. A press held for 2 s gives the same one packet, with no packet on release.
+- **Nothing is sent to the scanner first.** No class or vendor control request, no interface selection, no
+  ESC/I-2 command. Windows' driver queues a read on `0x83` about 1 s after the scanner is enumerated, with no
+  Epson program running, and queues the next read 1 ms after each packet.
+- **The first press after sleep sends nothing.** It only wakes the scanner; the next press sends the packet.
+  Tested once on purpose (71 minutes idle, all lights off, the scanner still enumerated: first press, lights on
+  and no USB traffic of any kind; second press, the packet) and seen twice by accident. Presses 5.5 minutes or
+  less after the last USB session or button press were always reported; a press about 8 minutes after was not.
+  The sleep timer read 10 minutes (`#SAVd010` in maintenance `RESA`).
+- **Only Start is reported.** With the scanner idle, Stop, slow mode, double feed detection skip and the two
+  Wi-Fi buttons sent nothing on USB. Stop while a scan runs was not tested.
+- The press does not appear in any ESC/I-2 reply. On Windows it travels: `usbscan` → a still-image event
+  ("Start Button") → Epson Event Manager, which Windows starts if it is not running → FastFoto. FastFoto then
+  opens the scanner as it does when started by hand (below); its first command came 6.4 s after the press.
+
+**The opening sequence.** Each time FastFoto opens the scanner it sends this, up to three times in 4 s. Every
+mode is left with `FIN ` before the next `1C 5x`, each answered `06`:
+
+1. `1C 59` (inquiry): `INFO`, `EXI `, `CAPA`, `FIN `.
+2. `1C 5A` (maintenance): `INFO`, `CAPA`, `PARA` with the 12-byte block `#D&Tx…` (sets the scanner's clock;
+   answered `#parOK`), `RESA` with no parameter block, `FIN `.
+3. Four times: `1C 59`, `STAT`, `FIN `. FastFoto's status polls always use inquiry mode, one mode entry each.
+4. `1C 58` (control): `INFO` twice, `FIN `.
+
+Replies on firmware 18.60 (the serial number left out):
+
+- `EXI ` returns JSON: `{"NormalSpeedLength":[{"Resolution":300,"Length":3600},{"Resolution":600,"Length":1550}],
+  "MaxLength":[{"Resolution":200,"Length":24000},{"Resolution":300,"Length":21500},{"Resolution":600,
+  "Length":5300}]}` (lengths in 1/100 in).
+- Maintenance `INFO`: `#ADF` with `RKIT i0200000`, `rkit i0198000`, `BGLF` and `BGLB` (eight numbers each),
+  then `#PRD`, `#VER`, `#DSZ`, `#fup`, `#isn`, `#mem`, `#psv`.
+- Maintenance `CAPA`: ranges for `#ADF` `SCNT`, `DCNT`, `CCNT`, `LMP1`, `LMP2`, `JAM `, `DFUS`, `DFLN`, `FATL`,
+  `RKIT`, `SPDC`, `ORGM`, `TOPF`, `TOPB`, `MAGF`, `DENB`; `#ERRLIST`, `#SAVRANG d001 d120`,
+  `#POFLIST d000 d030 d060 d120 d240 d480 d720`, `#D&TRANG`, `#GLSLIST OFF LOW NORM`.
+- Maintenance `RESA`: a value for each of those `#ADF` words, then `#ERR` (the last errors, such as `PJ  ` and
+  `DFED`), `#SAV`, `#POF`, `#D&T`, `#GLS`, `#PNC`, `#BSZ`.
+- Inquiry `STAT`: `#ERRADF PE  ` with the feeder empty, an empty body with paper loaded.
+
+**A scan by FastFoto** (Start pressed with three blank sheets loaded): `1C 58`, `STAT`, `PARA`, `TRDT`, then
+`IMG ` about every 1.5 ms until the last reply carries `#lft d000`, then `STAT` and `FIN `. Its 996-byte
+parameter block: `#ADF CRP DFL3 DPLX`, `#RSM i0000300`, `#RSS i0000300`, `#COL C024`, `#FMT JPG `, `#JPG d090`,
+`#GMM UG10`, `#GMT` for `RED `, `GRN ` and `BLU ` (256 bytes each), `#CMX UM08` (9 bytes), `#CRP i0000020`,
+`#DFA i0000000 i0001550`, `#LAM OFF `, `#PAG d000`, `#ACQ i0000000 i0000000 i0002550 i0010800`, `#BSZ i1048576`.
+So Epson's own software sends hardware crop (`CRP `) and the 1 MiB buffer on this firmware. Each side came as
+`#pst`, data blocks, `#pen`, side A before side B.
+
+**The firmware updater** (Epson Firmware Updater, over USB) stays in control mode: `1C 58`, `INFO`, `STAT`, then
+`fwup` with the file's length as its parameter length (`fwupx0E93000`), the file in 1536-byte writes on `0x01`,
+the reply `fwupx0000000#parOK` about 1 s after the last write, and `FIN `. Six seconds later the scanner left
+the bus and came back; `INFO` then carried `#nrdBUSY` in its header for 11 s. In this run the scanner kept
+firmware 18.60 and the updater reported a failure after polling `INFO` and `STAT` once a second for 10 minutes.
+The cause is not known. This package must never send `fwup`.
 
 ## Other ESC/I-2 models (local note, untested)
 
@@ -263,8 +338,9 @@ network interface's uptime, not the scanner's: it restarted during the session, 
 
 ## 4. Not covered yet
 
-- The **Scan button** on the scanner (push-scan events; Epson's model file names `com.epson.EventManager`
-  as the destination and enables an interrupt channel).
+- The **Scan button** over Wi-Fi (push-scan events; Epson's model file names `com.epson.EventManager`
+  as the destination). Over USB the Start button is known (see USB, "What Epson's software does on Windows");
+  not yet known there: Stop while a scan runs, and why a Mac's read on `0x83` saw no packet.
 - The newer TLS network path (`ESNWInterface`).
 
 ## Method
