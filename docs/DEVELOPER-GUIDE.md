@@ -766,7 +766,7 @@ beside XMP). The screen stays on while it scans or processes.
    is.
 3. Tap **Find scanners**: the first browse shows the local network prompt. Try allowing and refusing it (refusal
    should show "local network access denied"; Settings > Privacy & Security > Local Network turns it back on).
-   The Scanner section shows the selected FastFoto's open photo when connected and closed photo when offline.
+   The Harness shows the selected FastFoto's open photo when connected and closed photo when offline.
    Leave discovery running to see the photo change when a selected Wi-Fi scanner leaves Bonjour and reappears.
    For USB or a manually entered address, use **Info**, **Status**, or a scan to identify the model first.
 4. **Info**, **Status** (feeder empty, loaded, cover open), then **Scan the loaded stack** at 300 and 600 dpi.

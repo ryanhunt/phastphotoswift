@@ -17,11 +17,11 @@ struct ContentView: View {
                 }
 
                 connectionSection
+                scannerArtwork
 
                 if model.connection == .wifi { discoverySection }
 
                 Section("Scanner") {
-                    scannerArtwork
                     HStack {
                         Button("Info") { model.readInfo() }
                         Spacer()
@@ -91,17 +91,19 @@ struct ContentView: View {
         if let artwork = model.scannerArtwork,
            let url = artwork.model.productImageURL(isPoweredOn: artwork.isConnected),
            let image = UIImage(contentsOfFile: url.path) {
-            HStack {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 112, height: 112)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(artwork.model.name).font(.headline)
-                    Text(artwork.isConnected ? "Connected" : "Offline")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            Section {
+                HStack {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 112, height: 112)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(artwork.model.name).font(.headline)
+                        Text(artwork.isConnected ? "Connected" : "Offline")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
