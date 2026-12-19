@@ -97,6 +97,10 @@ struct UnreachableTransport: ScannerTransport {
         while !(await session.isScanning) { try await Task.sleep(for: .milliseconds(1)) }
         await #expect(throws: ScannerError.self) { _ = try await session.status() }
         await #expect(throws: ScannerError.self) { _ = try await session.capabilities() }
+        await #expect(throws: ScannerError.self) { _ = try await session.maintenanceReport() }
+        await #expect(throws: ScannerError.self) { try await session.setSleepTimer(minutes: 11) }
+        await #expect(throws: ScannerError.self) { try await session.setPowerOffTimer(minutes: 30) }
+        await #expect(throws: ScannerError.self) { try await session.resetRollerCounter(expectedCount: 5) }
         await #expect(throws: ScannerError.self) { _ = try await session.command(.status) }
         await #expect(throws: ScannerError.self) { try await session.scan(ScanSettings()) { _ in } }
         do {
@@ -272,16 +276,16 @@ struct UnreachableTransport: ScannerTransport {
         #expect(ScannerSession.ModelRequirement.unchecked.accepts(nil))
     }
 
-    /// An all-in-one with only a flatbed is accepted for queries, but a scan stops before `PARA`.
+    /// A listed device reporting no feeder stops before `PARA`.
     @Test func noFeederNoScan() async throws {
         let scanner = SimulatedScanner()
-        await scanner.configure { $0.infoBody = Data("#PRDh008PID 1135".utf8) }
+        await scanner.configure { $0.infoBody = Data("#PRDh006DS-530".utf8) }
         try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
-            #expect(await session.model?.name == "ET-2700 Series")
+            #expect(await session.model?.name == "DS-530")
             await #expect {
                 try await session.scan(ScanSettings()) { _ in }
             } throws: { error in
-                guard case ScannerError.noDocumentFeeder("PID 1135") = error else { return false }
+                guard case ScannerError.noDocumentFeeder("DS-530") = error else { return false }
                 return true
             }
         }
@@ -292,7 +296,7 @@ struct UnreachableTransport: ScannerTransport {
     @Test(arguments: [("ES-50", 262_144), ("FF-680W", 1_048_576)])
     func blockSizeFollowsTheModel(model: String, blockSize: Int) async throws {
         let scanner = SimulatedScanner()
-        let prd = Data("#ADFTYPEFEED#PRDh\(String(format: "%03X", model.utf8.count))\(model)".utf8)
+        let prd = Data("#ADFTYPEFEED#ADFAMAXd850i0003600#PRDh\(String(format: "%03X", model.utf8.count))\(model)".utf8)
         await scanner.configure {
             $0.infoBody = prd + Data(repeating: 0, count: (4 - model.utf8.count % 4) % 4)
         }

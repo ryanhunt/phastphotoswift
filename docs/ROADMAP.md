@@ -1,7 +1,7 @@
 # Roadmap
 
 What exists in ffscan (Python, commit a041a3f) and how it maps to this package. Scope: the Epson FastFoto
-**FF-680W**, the only scanner tested. The other ESC/I-2 models SANE lists are accepted but untested
+**FF-680W**, the only scanner tested. The other listed Epson ESC/I-2 feeders are untested
 ([Other Epson scanners](#other-epson-scanners)). Apps own the UI, storage, AI and cloud features; this package
 supplies what talks to the scanner and what processes its images.
 
@@ -39,11 +39,13 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Eye finder | 6.2 | Code done (`EyeFinder`); real flash photos unverified **[Device]** |
 | Subnet probe, transport choice, watch | 7.1, 7.3, 7.4 | Done (`SubnetProbe`, `ScannerConnection`, `ScannerWatch`) |
 | Scanner health over SNMP | PLAN 11.1–11.3 | Done (`SNMP`, `ScannerHealth`, `ScannerHealthReader`, CLI `health`); read on a real FF-680W; counters and timers labelled at the scanner (11.4) |
+| Maintenance reports | PLAN 11.5 | Read-only USB and Wi-Fi reports verified on an FF-680W from a Mac. Lifetime and roller counts matched SNMP. Both transports returned the near-end warning threshold. |
+| Maintenance changes | PLAN 11.6 | Both package timer setters verified and original settings restored over USB and Wi-Fi. Roller reset tested only in simulation. |
 | USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans, 600 dpi, a 27-sheet stack, Ctrl-C, recovery after a session killed mid-page, and unplugging mid-scan |
 | USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi duplex (6 MB/s); unplugging mid-scan (fails at once, no jam, next scan fine); transfer timeouts honoured; a USB reset not yet tried **[HW]** |
-| Scan button over USB | PLAN 13.1 | Code only, macOS (`ScanButtonEvent`, `USBTransport.scanButtonEvents()`, CLI `--usb button`); packet format from a public report; three hardware runs (11 Dec 2026, the last with the scanner settled) saw no packets and no change in `STAT` on a press, so the route is not found; needs a capture of Epson's software **[HW]** ([WINDOWS-BUTTON-CAPTURE.md](WINDOWS-BUTTON-CAPTURE.md)); no iPadOS driver call yet |
+| Scan button on macOS | PLAN 13.1 | One Start press scanned a duplex stack over [USB](DEVELOPER-GUIDE.md#the-scan-button-over-usb) and [Wi-Fi](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi) in separate FF-680W hardware tests. USB button support on iPadOS remains open. |
 | Simulated scanner for apps' tests | — | Done (`PhastPhotoTesting`: `SimulatedScanner`, `SimulatedTransport`, `SimulatedPrint`) |
-| Other ESC/I-2 models (not in ffscan) | — | Code only, **untested** (11 Dec 2026): `ScannerModel` (82 models from SANE's epsonds), discovery (`ModelFilter.supported`, the default), the session's model check (`ModelRequirement.listed`), `#BSZ` per model, `noDocumentFeeder`, USB on a Mac (every listed product ID, interface and endpoints from the descriptors) and on an iPad (second driver personality, `idProductArray`). No model but the FF-680W tried **[HW]** |
+| Other ESC/I-2 models (not in ffscan) | — | Code only, **untested**. `ScannerModel` (selected feeders from SANE’s epsonds plus the FF-640), discovery (`ModelFilter.supported`, the default), the session's model check (`ModelRequirement.listed`), `#BSZ` per model, `noDocumentFeeder`, USB on a Mac (every listed product ID, interface and endpoints from the descriptors) and on an iPad (second driver personality, `idProductArray`). No model but the FF-680W tried **[HW]** |
 | FastFoto import | 8.1 | Done (`FastFotoImport`) |
 | Per-print pipeline | 9.1 | Done (`PrintPipeline` in `PhastPhotoPipeline`); tested with synthetic prints and injected Vision results |
 | CLI processing | 9.2 | Done: `scan --process` and `process` run `PrintPipeline` on live and saved raw scans |
@@ -88,12 +90,12 @@ All pixel work is in stored orientation: never apply EXIF orientation before cro
 
 **0.4 Settings.**
 - `validate()` rejects `length × dpi > 65535` (`#IMX`, and the SOF height is 16-bit).
-- `ScanSettings.photoDefaults` = ffscan app defaults (`app.py:43-52`): 300 dpi, colour, deskew on, DFL1,
-  quality 90, width 8.5.
+- [FF-680W presets](DEVELOPER-GUIDE.md#ff-680w-scan-profiles) for photos, documents and long documents.
+  Hardware crop, signed crop margin, double-feed detection, colour channels and gamma are configurable.
 - `SideMode` picture / both / back / fast → `duplex` (`app.py:630`), and which side is the picture.
 
 **0.5 CLI.**
-- `--deskew`, `--double-feed 1|3`, `--width`, `--watch`.
+- `--preset`, `--deskew`, `--double-feed off|1|3`, `--crop-margin`, `--color`, `--gamma`, `--width`, `--watch`.
 - Redact `S/N` unless `--show-serial`.
 - Print per-side blocks, largest block, wait and transfer seconds.
 
@@ -393,7 +395,7 @@ real Vision on macOS (back text read, blank backs dropped, a repeated print flag
 
 ## Later (not understood, or needs hardware we don't have)
 
-- **Scan button** (interrupt endpoint `0x83` / `com.epson.EventManager`).
+- **USB buttons** on iPadOS and the FF-680W Stop button during acquisition.
 - **TLS network path** (`ESNWInterface`).
 
 ## Known limitations
@@ -427,7 +429,7 @@ real Vision on macOS (back text read, blank backs dropped, a repeated print flag
 
 ## Other Epson scanners
 
-Most of Epson's current scanners speak ESC/I-2, as the FF-680W does. Open-source code that drives Epson scanners
+The project targets dedicated Epson ESC/I-2 feeders that lack native macOS scanning. Open-source code that drives Epson scanners
 (surveyed 11 Dec 2026):
 
 | Project | Licence | Commands | Scanners |
@@ -436,18 +438,32 @@ Most of Epson's current scanners speak ESC/I-2, as the FF-680W does. Open-source
 | SANE `epson2` backend | GPL | ESC/I, the older set | Several hundred older models (Perfection, Expression, GT-) |
 | Utsushi (Image Scan v3) | GPLv3 | ESC/I | Its device list includes the FF-680W and many DS, ES, ET, L, WF, XP models. Started by Seiko Epson; last release 0.65.0, 22 Dec 2020; network needs a non-free plugin |
 | Epson Scan 2 for Linux | mostly GPL/LGPL, some plug-ins non-free | ESC/I and ESC/I-2 | Most current models; Epson's own |
-| sane-airscan, SwiftESCL | GPL, MIT | eSCL (AirScan), not ESC/I-2 | Epson inkjet all-in-ones; no DS, ES or FF listed |
+| sane-airscan, SwiftESCL | GPL, MIT | eSCL (AirScan), not ESC/I-2 | Outside scope. Check eSCL separately from WSD |
 
-Take facts from the GPL code (model names, product IDs, quirks), never code: this package is MIT. No open-source
-project lists the FastFoto FF-640, so its protocol is unknown.
+Use published model facts and protocol observations only. Keep the implementation independent and MIT licensed.
+Exclude other brands, printers, flatbed acquisition, eSCL/AirScan, WSD and scanners macOS can already scan
+with out of the box. On combination scanners only the feeder is in scope.
 
-What was done here (code only, untested): `ScannerModel` holds SANE's list and its two per-model differences
-(`#BSZ`, upside-down second side); discovery, the session's model check and USB matching accept every listed model;
-the CLI and the harness say when a model is untested. What is open:
+### Phase 1 — ESC/I-2 feeder capabilities (implemented, simulator tested)
 
-- **A hardware check per family [HW]:** a DS or ES document scanner, an RR receipt scanner, an all-in-one with a
-  feeder, over Wi-Fi and USB (Mac and iPad). Set `isTested` on a model only after such a run.
-- **Settings from `CAPA`:** `ScanSettings` validates against the FF-680W's resolutions and 8.5 in feeder.
-- **The upside-down second side** of the DS-1610, DS-1630 and DS-1660W: turn it in `PrintPipeline` or the app.
-- **Flatbed scanning** (`#FB `) for all-in-ones and the DS models with a flatbed.
-- **iPad USB for all-in-ones** whose scanner is not on interface 0 (a device-level driver match).
+- `ScannerCapabilities` combines control `INFO` and `CAPA`. Untested models use these limits before each
+  scan, including both resolution axes, geometry, colour, JPEG, crop and feeder flags.
+- Preserve the tested FF-680W acquisition sequence, model block-size limits and retry without `#BSZ`.
+- Include the [FF-640 as untested](PROTOCOL.md#other-esci-2-models-local-note-untested) in discovery,
+  session checks and the Mac and iPad USB lists. Only the FF-680W has hardware results.
+
+### Phase 2 — Verify the FF-640 and a document feeder [HW]
+
+1. Check for native scanning on a clean Mac without Epson software. Remove any model with native scanning
+   from the candidate list. Record the OS version, transport and firmware for each check.
+2. Start with FF-640 USB, then ES-500W USB and Wi-Fi. Confirm identity, feeder limits and the advertised
+   JPEG settings. Use labelled test sheets to check side order, orientation, dimensions and end of paper.
+3. Check multi-sheet scans, graceful stop, recovery, and iPad USB where available. Record results by
+   transport. Set `isTested` only for a model verified on hardware.
+
+### Phase 3 — Verify remaining Epson feeder families [HW]
+
+Audit the remaining candidates for native macOS scanning before investing in them. Prioritise a portable
+ES or DS and a RapidReceipt RR. Check simplex operation and the smaller block size on portable models.
+Verify the reported upside-down side B on DS-1610, DS-1630 and DS-1660W before adding rotation.
+Capture new protocol differences in synthetic fixtures. Keep photographs and identifying data out of tests.

@@ -21,4 +21,11 @@ public protocol ScannerTransport: Sendable {
     /// How long to wait between `IMG ` polls that returned nothing. A Wi-Fi poll is a ~36 ms round trip;
     /// over USB a poll costs ~3 ms and long naps add seconds per side.
     var pollInterval: Duration { get }
+
+    /// Delay after FIN when switching modes. A nil value disables maintenance operations.
+    var maintenanceModeDelay: Duration? { get }
+}
+
+extension ScannerTransport {
+    public var maintenanceModeDelay: Duration? { nil }
 }

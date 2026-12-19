@@ -1,7 +1,7 @@
 import Foundation
 
 // SNMP v1 (RFC 1157) messages in BER (ITU-T X.690), enough to read a scanner's health values: GetRequest and
-// GetNextRequest out, GetResponse in. No SetRequest is encoded: the library only reads.
+// GetNextRequest out, GetResponse in. WindowsPairing separately encodes the destination SET.
 
 /// An SNMP object identifier, such as `1.3.6.1.2.1.1.3.0`.
 public struct SNMPOID: Hashable, Sendable, Comparable, CustomStringConvertible, ExpressibleByStringLiteral {
@@ -110,6 +110,9 @@ public enum SNMPError: Error, Equatable, Sendable {
 public enum SNMP {
     public static let port: UInt16 = 161
     public static let version1 = 0
+
+    /// FF-680W FastFoto pairing GET/SET default. Keep health queries on their own community.
+    public static let defaultPairingCommunity = "epson"
 
     /// A v1 GetRequest or GetNextRequest for `oids` (values NULL).
     public static func request(_ kind: SNMPPDU.Kind, requestID: Int32, community: String = "public",

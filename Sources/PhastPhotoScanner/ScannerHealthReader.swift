@@ -11,8 +11,7 @@ public protocol SNMPExchanging: Sendable {
 /// network details, plus values not yet labelled. Wi-Fi only (there is no SNMP over USB).
 ///
 /// SNMP runs beside the scanner's own protocol: it needs no session and never takes the scanner's lock, so it
-/// works while another app holds the scanner. Whether it is harmless during a scan is not established yet, so
-/// read health between scans. Only Get and GetNext are sent; the library has no way to change a setting.
+/// works while another app holds the scanner. This reader sends only Get and GetNext.
 ///
 /// Errors: ``ScannerError/timedOut`` when nothing answers (scanner off or asleep, or SNMP turned off in its
 /// Web Config), ``ScannerError/connectionFailed(_:)`` when there is no route to it.
@@ -115,8 +114,7 @@ actor SNMPClient: SNMPExchanging {
 
     func exchange(_ kind: SNMPPDU.Kind, oids: [SNMPOID]) async throws -> SNMPPDU {
         try await start()
-        let id = nextID
-        nextID = nextID == Int32.max ? 1 : nextID + 1
+        let id = requestID()
         let datagram = SNMP.request(kind, requestID: id, community: community, oids: oids)
         do {
             return try await attempt(id, datagram)
@@ -124,6 +122,19 @@ actor SNMPClient: SNMPExchanging {
             // UDP: send the same request again. Same ID, so a late answer to the first send also counts.
             return try await attempt(id, datagram)
         }
+    }
+
+    private func requestID() -> Int32 {
+        defer { nextID = nextID == Int32.max ? 1 : nextID + 1 }
+        return nextID
+    }
+
+    /// The one FF-680W Wi-Fi Start binding. A lost SET response needs a GET, never a blind retry.
+    func setDestination(_ name: String) async throws -> SNMPPDU {
+        try await start()
+        try Task.checkCancellation()
+        let id = requestID()
+        return try await attempt(id, WindowsPairing.setRequest(Array(name.utf8), id: id))
     }
 
     func close() {

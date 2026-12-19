@@ -1,13 +1,48 @@
 # Developer guide
 
-For developers and AI coding agents who integrate phastphotoswift into an app. It holds the full API, the
-command-line tool, the test app and how to test. The [README](../README.md) gives the overview;
-[ROADMAP.md](ROADMAP.md) gives what was checked on hardware, and when; [PLAN.md](PLAN.md) gives what comes next;
-[PROTOCOL.md](PROTOCOL.md) gives the wire format this code rests on.
+Use this guide to add phastphotoswift to an app or [try it from a Mac](#command-line-tool).
+For a first scan, follow [Installation](#installation) and [Usage](#usage).
+Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
+[USB](#the-scan-button-over-usb) or [Wi-Fi](#the-scan-button-over-wi-fi), or
+[read scanner health](#scanner-health). The [roadmap](ROADMAP.md) lists the hardware checks.
 
-Rules that save time:
+## Installation
 
-- Only the **FastFoto FF-680W** is supported. Discovery lists only that model, and `open()` checks it.
+Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
+In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
+Select **Up to Next Minor Version** from **0.5.5**. Before 1.0, a new minor version can change the API.
+
+For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
+Replace `MyApp` with the name of your target.
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.5")),
+],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "PhastPhotoScanner", package: "phastphotoswift"),
+        .product(name: "PhastPhotoProtocol", package: "phastphotoswift")
+    ])
+]
+```
+
+### Permissions
+
+- **Wi-Fi**. In the app's Info.plist, explain why the app needs the local network in
+  `NSLocalNetworkUsageDescription`. List `_scanner._tcp` in `NSBonjourServices` for discovery.
+- **Sandboxed Mac apps**. Enable `com.apple.security.network.client` for Wi-Fi and
+  `com.apple.security.network.server` to accept Wi-Fi Start connections. For USB, enable
+  `com.apple.security.device.usb`.
+- **USB on iPad**. Use an M-series iPad and embed the [driver extension](../Drivers/PhastPhotoUSBDriver/README.md).
+  Add `com.apple.developer.driverkit.communicates-with-drivers` to the app. Enable the driver in
+  Settings → General → Drivers. To distribute it, request the DriverKit USB Transport entitlement
+  for Epson vendor ID `0x04B8` from Apple. Apple can ask for permission from Epson.
+- Include the [licence text](../LICENSE) in your app. It includes the ffscan copyright notice.
+
+### Before you scan
+
+- Only the **FF-680W** has been tested. Discovery also lists [other untested feeders](#other-epson-scanners-untested).
 - Always let a session end (`withSession` sends `FIN`). A Wi-Fi session that is never released keeps the scanner
   locked until it is switched off and on.
 - Never stop polling in the middle of a page: the scanner reports a jam. Stop with `stopAfterCurrentPrint()`.
@@ -28,18 +63,25 @@ Rules that save time:
 
 ## Usage
 
+Load photos face up. Run this code in an asynchronous throwing function. Supply a writable folder
+as a `URL` named `folder`. The example saves both sides of each photo and releases the scanner
+when the feeder is empty. For a Mac with a USB cable, replace the discovery and transport lines
+with `let transport = USBTransport()`. Use `try await ScannerConnection.automatic()` to prefer USB.
+
 ```swift
+import PhastPhotoProtocol
 import PhastPhotoScanner
 
-guard let scanner = try await ScannerDiscovery.firstScanner() else { return }   // Bonjour, ~3 s
-try await ScannerSession.withSession(transport: NetworkTransport(endpoint: scanner.endpoint)) { session in
+guard let scanner = try await ScannerDiscovery.firstScanner(filter: .ff680w) else { return }
+let transport = NetworkTransport(endpoint: scanner.endpoint)
+try await ScannerSession.withSession(transport: transport, requiredModel: "FF-680W") { session in
     print(try await session.info().productName ?? "?")       // "FF-680W"
 
     let status = try await session.status()
     guard status.isReady else { print(status); return }       // "feeder empty", "paper jam", ...
 
-    // ffscan's defaults (300 dpi, deskew, double-feed detection), both sides of each print
-    let settings = ScanSettings.photoDefaults.with(sideMode: .both)
+    // Photo preset, 600 dpi, both sides, up to 15.5 inches long
+    let settings = ScanSettings.photo
     // Each page is written to disk inside the scan loop, so whole JPEGs never pile up in memory.
     for try await page in session.spooledPages(settings, to: RawSpool(directory: folder, mode: .both)) {
         print(page.name, page.width, page.height)   // side B is the picture when prints load face up
@@ -144,7 +186,7 @@ var settings = ScanSettings.photoDefaults.with(sideMode: .picture)
 settings.fastFotoColor = true
 ```
 
-The CLI equivalent is `swift run phastphoto scan --fastfoto-color --sides picture --out scans`.
+The CLI equivalent is `swift run phastphoto scan -photo --fastfoto-color --sides picture --out scans`.
 Use a session that checks the scanner model. The option rejects greyscale, other models and
 `.unchecked` sessions before sending scan parameters.
 
@@ -196,9 +238,8 @@ not calibrate the scanner or reproduce FastFoto's automatic corrections.
 
 ### Other Epson scanners (untested)
 
-`ScannerModel.all` lists 82 Epson scanners that SANE's epsonds driver drives with the same ESC/I-2 commands: the
-FF-680W, WorkForce DS and ES document scanners, RapidReceipt RR scanners and some all-in-ones. The package accepts
-them over Wi-Fi and USB, but **only the FF-680W has been tried**. Tell your users so:
+`ScannerModel.all` lists dedicated Epson ESC/I-2 feeder candidates including the FF-640, WorkForce DS and ES
+and RapidReceipt RR. **Only the FF-680W has been tried.** Tell your users so:
 
 ```swift
 try await ScannerSession.withSession(transport: transport) { session in
@@ -216,51 +257,226 @@ let session = ScannerSession(transport: transport, requiredModel: "FF-680W")
 
 - **What differs per model.** `ScannerSession` lowers `#BSZ` to `ScannerModel.maximumBlockSize` (256 KiB on the
   small portable scanners). On the DS-1610, DS-1630 and DS-1660W side B of a duplex scan comes out upside down
-  (`backSideUpsideDown`): turn it yourself. All-in-ones report `PID` and their USB product ID as `#PRD`
-  (`PID 1135`), so `session.model` is the first of the models that share it.
-- **Feeder only.** A scanner whose `INFO` lists no feeder (an all-in-one with only a flatbed) can be queried, but
-  `scan` throws `noDocumentFeeder`.
-- **Settings are the FF-680W's.** `ScanSettings` checks the FF-680W's resolutions and 8.5 in feeder; read another
-  model's `capabilities()` to see what it takes. `PrintPipeline` is made for photo prints.
-- **USB.** On a Mac the transport looks for every listed product ID, claims the first vendor-specific interface and
-  reads its endpoints from the descriptors. The iPad driver matches interface 0 of the listed product IDs, so an
-  all-in-one whose scanner is on another interface is not found there.
+  (`backSideUpsideDown`): turn it yourself.
+- **Feeder only.** A missing feeder in `INFO` gives `noDocumentFeeder`. The driver matches interface 0 on iPad.
+- **Capabilities.** On an open session, inspect the feeder before choosing settings.
+
+```swift
+let limits = try await session.scannerCapabilities()
+let settings = ScanSettings(resolution: 300, duplex: limits.supportsDuplex,
+                            maximumLengthInches: 12, hardwareCrop: limits.feederFlags.contains("CRP"))
+try limits.validate(settings)
+```
+
+`mainResolutions` and `subResolutions` each hold a list or range. `supportsResolution(_:)` checks both.
+`minimumSize` and `maximumSize` use inches. Inspect `imageFormats`, `colorModes`, `gammas`, `jpegQuality`
+and `cropMargins` for the other choices. `session.capabilities()` still returns raw control-mode `CAPA`.
+
+For untested models, `scan` reads fresh capabilities before each batch. It rejects unsupported requests
+before `PARA`, including duplex, crop, deskew and double-feed options. Choose a width and length within
+the advertised area. Missing geometry, JPEG, colour or either resolution axis prevents scanning.
+The CLI accepts custom settings outside the FF-680W presets. The named presets and standalone
+`ScanSettings.validate()` retain the FF-680W limits. The tested FF-680W and explicit `.unchecked`
+sessions keep their existing command sequence and validation.
+
 - **Tests.** `SimulatedScanner` answers as an FF-680W; set its `infoBody` to another model's `#PRD` to test how your
   app handles it.
 
-### The Scan button over USB (not confirmed on hardware)
+### The Scan button over USB
 
-`USBTransport.scanButtonEvents()` gives the scanner's Start and Stop buttons as they are pressed, from USB interrupt
-endpoint `0x83`. It sends the scanner nothing, and scans and queries on the same transport go on beside it.
+`USBTransport.scanButtonEvents()` listens on USB interrupt endpoint `0x83` and decodes packets. To wait for one Start
+press before opening a scan session, call `USBTransport.waitForStart()` on the open transport. The Mac listener
+requests one packet at the size advertised by the endpoint. On the FF-680W, an eight-byte read worked
+for both a single sheet and a two-sheet duplex stack. Reuse the same transport for the scan.
 
 ```swift
 let usb = USBTransport()
 try await usb.open()
-for try await event in usb.scanButtonEvents() {
-    if event == .start { /* scan the loaded stack on this transport */ }
+do {
+    try await usb.waitForStart()
+    try await ScannerSession.withSession(transport: usb, requiredModel: "FF-680W") { session in
+        try await session.scan(.documentDefaults) { page in
+            // Save each page here.
+        }
+    }
+} catch {
+    await usb.close()
+    throw error
 }
 ```
 
 - **Mac only.** On an iPad the stream fails at once: the driver extension has no call for the interrupt endpoint yet.
-- **The packet format is a public project's report** (8 bytes, first byte `01` for Start and `02` for Stop;
-  [PLAN.md](PLAN.md) 13.1). Three hardware runs (11 December 2026) saw no packets, idle or in a session, and
-  no change in the status reply on a press; do not rely on this until a run shows packets. Check with
-  `swift run phastphoto --usb button`, which prints each raw packet. A packet that fits neither comes back as
-  `.unknown(Data)`.
-- A press while the scanner sleeps may only wake it.
+- A [Windows USB capture](https://github.com/ryanhunt/phastphotoswift/blob/e1c579dfbde35effd6f643bf9a1ba8d3474d73be/docs/PROTOCOL.md#what-epsons-software-does-on-windows-usb-capture)
+  confirmed the eight-byte Start packet `01 01 00 00 00 00 00 00` with no setup command. The first press after
+  sleep only woke the scanner. The capture saw no Stop packet while idle.
+- To check button reports without scanning, run `swift run phastphoto --usb button` while the scanner
+  is awake. The command prints each raw packet and how the package decodes it.
 - The USB interface stays claimed while you listen, so Epson's own software cannot use the scanner on USB.
-- `ScannerWatch` does not use the button yet: it still scans when photos are loaded.
-- Over Wi-Fi the button's route is not known.
+- `ScannerWatch` starts when the feeder is ready. For a button-triggered scan, load the feeder, then run the command
+  below. It waits for one Start press, scans one stack with the chosen settings, and exits.
+
+```bash
+swift run phastphoto --usb scan --on-start --preset documents --out documents
+```
+
+### Discover and claim Wi-Fi Start
+
+Use `ScannerDiscovery.scanners(filter: .ff680w)` to populate a picker. Each update contains the full
+list, including busy scanners and scanners paired to other receivers. Show `scanner.name` and
+`scanner.model`. The Bonjour `isAvailable` flag is a hint. For a fresh check, `try await scanner.readAvailability()`
+reads the TCP greeting and reports `.available`, `.busy(holder:)` or `.unknown`. A busy scanner can still
+be registered to this app. Keep the holder's network address private.
+
+After the user selects a `DiscoveredScanner`, read its registration and health independently.
+Neither read takes a scan lock. Keep the scanner visible if either read fails.
+
+```swift
+let previous = try await scanner.startDestination() // nil for an empty destination
+let mine = previous == WiFiScanButton.localReceiverName
+let health = try await scanner.readHealth()
+let firmware = health.firmware?.package
+let sheets = health.counts?.feederSheets
+```
+
+**Claim changes the scanner's one saved Wi-Fi Start destination.** If another receiver is registered,
+show the user the existing name and ask before replacing it. Only call the following from the user's
+Claim action, using the exact name that was confirmed.
+
+```swift
+let button = try await scanner.claim(replacing: previous)
+let selection = scanner.remembered
+// Save selection locally. When the app next opens, look it up again.
+let sameScanner = try await ScannerDiscovery.locate(remembered: selection)
+```
+
+`scanner.claim()` will register an empty destination or accept an existing match. It refuses to
+replace a different name. The returned `button` can immediately run `withStart` as shown below.
+On a later launch, create `WiFiScanButton(endpoint: sameScanner.endpoint)` after unwrapping the result.
+The default receiver name is generated once and saved in the app's local user defaults. Apps managing
+their own identities can pass a stable, unique name to `claim(as:replacing:)` and reuse it in
+`WiFiScanButton(endpoint:receiverName:)`. Use 1–15 printable ASCII characters without parentheses.
+Names are case-sensitive. Two machines using the same name can compete for presses.
+
+`RememberedScanner` is Codable. It matches the model and Bonjour UUID across renames or address
+changes. If no UUID was advertised when selected, it falls back to model and service name.
+A missing selection returns nil. Keep the selection, destination and device identifiers private.
+
+```bash
+swift run phastphoto discover --details
+swift run phastphoto --scanner "EPSON FF-680W" registration
+swift run phastphoto --scanner "EPSON FF-680W" health
+swift run phastphoto --scanner "EPSON FF-680W" claim
+swift run phastphoto --scanner "EPSON FF-680W" scan -photo --on-start
+```
+
+Use the exact service name from discovery. The CLI requires an explicit `--scanner NAME` or
+`--host HOST` for a claim. Add `--replace` only to transfer Start from another receiver.
+`registration --show-identifiers` shows the stored and local names. For a previous installation
+on this Mac, `claim --receiver NAME` with the matching name saves it locally without rewriting the
+scanner. Use the same selection method for later commands, since a host and a Bonjour UUID have
+separate local preferences. Discovery and normal app-initiated scans require no registration.
+
+### The Scan button over Wi-Fi
+
+Use `--on-start` without `--usb` to scan one stack with the selected settings after a Start press. Unplug the
+scanner's USB cable because the FF-680W gives USB priority. Stop Epson Event Manager and any other
+receiver using the paired name, including a Windows test receiver. Keep the Mac and scanner on the same
+local network.
+
+```bash
+swift run phastphoto scan --on-start --preset documents --out documents
+```
+
+The scanner must already be [registered to this receiver](#discover-and-claim-wi-fi-start).
+PhastPhoto checks the saved name before listening and again at JobList. An empty name, a mismatch
+or a failed read ends the command. The receiving app must be running and listening. This path
+uses IPv4, SNMP on UDP 161, discovery replies to UDP 2968, incoming TCP 2968 and the scanner's TCP port 1865.
+The Mac listens for multicast and also checks the scanner's UDP listener with read-only SNMP. If the
+multicast doesn't arrive, it can answer the scanner directly. No second computer is needed.
+
+One accepted Start runs a single acquisition session until the feeder is empty. The documents preset writes
+both sides of every sheet, including blank backs. For a first check use one expendable sheet. Then try
+two expendable sheets and verify four distinct JPEGs. Keep original photos out of the feeder during tests.
+
+To check multicast independently, run this command and press Start after the listening message.
+
+```bash
+swift run phastphoto button --seconds 60
+```
+
+The command resolves the IPv4 route, joins `239.255.255.253` on that interface and reports datagrams,
+rejections and valid scanner announcements. It sends no discovery reply, changes no pairing and takes no
+scan lock. With no active receiver the scanner may signal an error. For an active trace set
+`PHASTPHOTO_WIFI_START_TRACE=1` before `swift run phastphoto scan --on-start`. Compare the UDP counts
+with a capture on the same interface. Local test datagrams alone do not establish scanner delivery.
+See the [Windows handoff](WIFI-START-MAC-HANDOFF.md) for the expected sequence.
+
+The passive check can report zero even when the active command works. The fallback depends on the
+FF-680W exposing its UDP table to the `public` SNMP community. The table shows when to reply but omits
+the transaction number. The CLI saves one 16-bit hint in user defaults after the scanner accepts JOBW.
+With no hint it tries IDs 1–32 on the first press. If the scanner signals an error and the command is
+still waiting, leave it running, wait for steady lights and press Start again. Each fully exhausted
+window advances by 32 for the next press. A large gap can take several presses. A received multicast
+announcement supplies the exact ID immediately.
+
+An app can supply the usual scan loop. Keep the listener alive until the session closes so it can answer
+`ScanEnd`. A missing final callback adds a bounded wait after the last page. For repeated use, save the
+hint from `onTransaction` per scanner and pass it as `lastTransaction` on the next call.
+
+```swift
+let button = WiFiScanButton(endpoint: scanner.endpoint)
+let spool = RawSpool(directory: folder, prefix: "document", mode: .both, frontSide: .a)
+try await button.withStart { transport in
+    try await ScannerSession.withSession(transport: transport, requiredModel: "FF-680W") { session in
+        for try await page in session.spooledPages(.documentDefaults, to: spool) {
+            print(page.name)
+        }
+    }
+}
+```
 
 ### Scanner health
+
+The package returns `ScannerHealth` over either connection. Automatic selection prefers USB.
+For a specific scanner, use the selected Bonjour result or the chosen route.
+
+```swift
+let usb = try await ScannerConnection.readHealth(for: .usb)
+let wifi = try await scanner.readHealth()  // selected DiscoveredScanner, lock-free SNMP
+let report = try await scanner.readHealth(viaMaintenance: true)
+let counts = report.counts
+let roller = report.rollerKit
+let firmware = report.firmware?.device
+```
+
+| Report | USB or Wi-Fi maintenance | Wi-Fi SNMP |
+|---|---|---|
+| Lifetime sheets, simplex, duplex, jams and double feeds | Yes | Yes |
+| Roller usage, rated life, remaining fraction, replacement due | Yes | Yes |
+| Roller warning threshold in sheets | `rollerKit?.warningAt` | Unavailable |
+| Serial number, sleep and power-off timers | Yes | Yes |
+| Firmware | `firmware?.device` | `firmware?.main`, `.network`, `.package` |
+| Network addresses, network uptime, decoded clock | Unavailable | Yes |
+| Parsed control INFO and maintenance INFO, CAPA and RESA | `maintenance` | Unavailable |
+
+USB health reads always use the FF-680W's maintenance queries. On Wi-Fi, opt in with
+`viaMaintenance: true` to use the same queries. This opens a brief exclusive session, so use it
+between scans. It works without a Wi-Fi Start registration. If the app already has an open
+`ScannerSession`, use `try await session.maintenanceReport()` on either transport. It throws
+`sessionBusy` during a scan, serialises the mode changes and restores control mode before
+returning. If recovery fails the session closes. Only the FF-680W has been checked.
+
+Use `counts?.feederSheets` for lifetime throughput. A duplex sheet counts once. A roller kit
+can have a different count after replacement. Missing fields are nil. The raw maintenance fields
+can contain device identifiers and must be kept private. See [USB and Wi-Fi maintenance reads](PROTOCOL.md#usb-and-wi-fi-maintenance-reads)
+for the counter mapping and limits of the double-feed count.
 
 `ScannerHealthReader` reads the scanner's own report over SNMP (Wi-Fi only): firmware versions, the roller
 assembly kit's count against its life (200,000 sheets on the FF-680W), lifetime counts (sheets, single-sided,
 double-sided, paper jams, double feeds: the numbers on Epson Scan 2 Utility's Counter tab), the sleep and
 power-off timers, the scanner's clock, uptime and network details. It needs no session and never takes the
-scanner's lock, so an app can show it while another app holds the scanner, even during a scan, and reading it
-doesn't wake a sleeping scanner. It only reads:
-nothing can change a setting.
+scanner's lock, so an app can show it while another app holds the scanner. The health reader is
+read-only. The tested scanner answered even while scanning and while asleep.
 
 ```swift
 let health = try await ScannerHealthReader(scanner: scanner).read()      // or ScannerHealthReader(host:)
@@ -272,9 +488,44 @@ print(health.counts?.doubleFeeds ?? 0, health.power?.sleepMinutes ?? 0)     // 2
 ```
 
 Counts are of sheets: a duplex print counts once. A few values whose meaning isn't established are in
-`health.unlabelled`, keyed by OID. The serial number, IPv4 address and MAC address are
+`health.unlabelled`, keyed by OID for SNMP or by ADF token for maintenance reads. The serial number, IPv4 address and MAC address are
 personal: `displayFields()` redacts them unless asked. SNMP may be off, or its community changed, in the
 scanner's Web Config; the reader then times out.
+
+### Power timers and roller replacement
+
+Choose the FF-680W explicitly. Use `ScannerConnection.Route.usb`, `.bonjour(scanner)` for a selected
+discovery result, or `.wifi(host:)` for a known address. The same methods are available on an
+open `ScannerSession`. Run these operations between scans. Each route call opens and closes its
+own exclusive session. Reading health never changes a setting.
+
+```swift
+let route = ScannerConnection.Route.bonjour(scanner)  // or ScannerConnection.Route.usb
+let settings = try await route.readHealth(viaMaintenance: true)
+if settings.power?.sleepRange?.contains(15) == true {
+    try await route.setSleepTimer(minutes: 15)
+}
+if settings.power?.powerOffChoices.contains(30) == true {
+    let updated = try await route.setPowerOffTimer(minutes: 30)
+    print(updated.power?.powerOffMinutes as Any)
+}
+```
+
+The tested scanner offered 1–120 minutes for sleep and 0 (disabled), 30, 60, 120, 240, 480
+or 720 minutes for power-off. Each setter checks the scanner's current limits and changes only
+that timer. The calls are independent. If the second call fails, the first change can still apply.
+
+**Roller replacement is a separate, irreversible action.** Only after replacing the kit, show the
+selected scanner and its `rollerKit?.used` count to the user. After explicit confirmation, pass
+that count to `resetRollerCounter(expectedCount:)` on the same route or session. A missing count
+prevents the write. A changed count throws `ScannerMaintenanceError.rollerCountChanged`. The reset
+targets only the kit usage. It has been tested with simulated USB and Wi-Fi scanners only.
+
+All three calls return a `ScannerHealth` report. They skip writes if the requested value is
+already set. After a write they check the acknowledgement, read back the value and check the
+other timers and counts. After a lost reply, cancellation or verification error, read the report
+again before deciding what to do. The package never retries a maintenance write automatically.
+See [hardware checks and wire format](PROTOCOL.md#power-timers-and-roller-counter).
 
 ## Testing your app without a scanner
 
@@ -304,21 +555,90 @@ try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scan
 
 ## Command-line tool
 
+From the package directory on a Mac, list the scanners. Add `--details` to see registration,
+firmware and sheet counts on the FF-680W. This command leaves the Start destination unchanged.
+
 ```bash
-swift run phastphoto discover
+swift run phastphoto discover --details
 ```
+
+Check the scanner status before loading a stack. For USB, put `--usb` before the command name.
 
 ```bash
 swift run phastphoto status
 ```
 
 ```bash
-swift run phastphoto scan --dpi 600 --deskew --double-feed 1 --sides picture --out scans
+swift run phastphoto scan --preset photos --sides picture --out scans
 ```
 
 ```bash
 swift run phastphoto scan --watch --out scans
 ```
+
+### FF-680W scan profiles
+
+Use `session.pages(.photo)` or `session.pages(.document)` in Swift. The original names
+`.photoDefaults` and `.documentDefaults` select the same settings. Each preset starts with
+duplex 24-bit RGB, gamma 1.8, JPEG quality 90, full feeder width and hardware crop.
+
+The CLI accepts `-photo` (also `--photo`) for `--preset photos` and `-document` (also `--document`)
+for `--preset documents`. Choose one template per scan. Other settings such as `--dpi` override
+its defaults. All presets work over Wi-Fi and USB, with a direct scan, `--on-start` or `--watch`.
+
+| CLI preset | Swift settings | DPI | Maximum length at default DPI | Deskew | Double-feed detection |
+|---|---|---:|---:|---|---|
+| `-photo` | `.photo` | 600 | 15.5 in | On | Level 3 |
+| `-document` | `.document` | 300 | 36 in | On | Level 1 |
+| `--preset long-documents` | `.longDocumentDefaults` | 300 | 215 in | Off | Off |
+
+Load photos face up for duplex scanning. Load documents face down, top edge first.
+Both document presets save every side directly as a JPEG, including blank backs. The front is
+`..._document_001.jpg` and the back is `..._document_001_back.jpg`. They require both sides and
+cannot be combined with the photo pipeline (`--process`). For long documents, feed one sheet at a time.
+
+```bash
+swift run phastphoto scan -photo
+swift run phastphoto scan -document
+swift run phastphoto scan -photo --on-start --crop-margin 5 --out photos
+swift run phastphoto --usb scan -document --on-start --color gray --double-feed 1 --out documents
+swift run phastphoto scan --preset long-documents --dpi 200 --length 120 --out receipts
+```
+
+- Set `--double-feed off|1|3`. These are the two detection levels and the off setting on the FF-680W.
+- Set `--crop-margin` to a signed integer from −20 to +20 in scanner units. Start with zero.
+  Positive values allow extra border. A negative adjustment may cut into the original. By default the
+  scanner uses its own margin. `--no-hardware-crop` disables hardware crop and excludes a margin.
+- Use `--deskew` or `--no-deskew` to override the default.
+- Use `--color rgb|gray|red|green|blue` (also `--colour`). Red, green and blue each capture one
+  8-bit channel. `--gray` is shorthand for `--color gray`. Scanner gamma accepts `--gamma 1.0`
+  (linear) or `--gamma 1.8`. These settings control acquisition and do not convert output ICC profiles.
+- `--dpi` changes the resolution. Photos retain a 15.5-inch maximum. Documents use 36 inches
+  up to 300 dpi and 15.5 inches above 300 dpi. Long documents use the FF-680W's reported limits
+  of 240 inches through 200 dpi, 215 through 300 dpi and 53 above 300 dpi. For intermediate
+  resolutions, the preset uses the limit of the next higher table entry.
+- `--length INCHES` overrides the maximum for the whole stack. Choose a maximum long enough for
+  every original. The scanner reports no advance sheet length. At 600 dpi a 36-inch request
+  left the full feeder width. See the [hardware results](PROTOCOL.md#hardware-crop-at-600-dpi).
+  Long documents keep the crop flag for paper-end detection, which does not guarantee width cropping.
+
+Without a preset, `scan` and `ScanSettings()` keep their previous defaults (300 dpi, 36 inches,
+deskew and double-feed detection off). The named photo defaults have changed from 300 dpi and
+level 1 to 600 dpi and level 3. Document defaults now use level 1.
+
+```swift
+var settings = ScanSettings(profile: .documents, resolution: 600)
+settings.cropMargin = 0
+settings.doubleFeedDetection = .level1
+settings.colorMode = .gray
+settings.gamma = .standard
+try settings.validate()
+```
+
+The profile maximum follows `resolution` until you assign `maximumLengthInches`. For document output,
+use `session.spooledPages` with `RawSpool(directory: folder, prefix: "document", mode: .both, frontSide: .a)`.
+
+### Photo processing
 
 Add `--process` to run each print through `PrintPipeline` while the scan goes on: the untouched scans go to
 `scans/raw`, the kept pictures and backs to `scans`, enhanced copies to `scans/Enhanced`. Processing runs in its
@@ -335,10 +655,7 @@ again:
 swift run phastphoto process --sides picture --no-rotate --out reprocessed scans/raw
 ```
 
-Scans use hardware crop by default: the scanner stops at the end of each print and cuts each side to the paper
-(on firmware 18.60 it otherwise ignores the end of the paper and returns 36 in pages). `scan --no-hardware-crop`
-turns it off, and `scan --length INCHES` sets the longest print (default 36). `process` assumes raws from such
-scans; give it `--software-crop` for raws that still have the grey backing around the print.
+When reprocessing raw scans with grey backing, give `process` the `--software-crop` option.
 
 Pipeline options: `--no-crop`, `--keep-blank-backs`, `--duplicates flag|skip|off` (default `flag`), `--enhance`,
 `--no-rotate`, and metadata `--album`, `--title`, `--description`, `--place`, `--date YYYY[-MM[-DD]]`,
@@ -365,10 +682,12 @@ swift run phastphoto scan --metadata --sides picture --process --out scans
 
 ```bash
 swift run phastphoto health
+swift run phastphoto health --maintenance
+swift run phastphoto --usb health
 ```
 
-Pass `--usb` to use a scanner plugged into the Mac instead of Wi-Fi (`info`, `capa`, `status` and `scan`; `health`
-is Wi-Fi only):
+Pass `--usb` to use a scanner plugged into the Mac for `info`, `capa`, `status`, `health` and `scan`.
+The `--community` option applies only to Wi-Fi SNMP reads.
 
 ```bash
 swift run phastphoto --usb status

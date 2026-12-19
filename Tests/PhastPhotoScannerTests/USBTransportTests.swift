@@ -1,6 +1,7 @@
 #if os(macOS) || os(iOS)
 import Foundation
 import PhastPhotoProtocol
+import PhastPhotoTesting
 import Testing
 
 @testable import PhastPhotoScanner
@@ -63,9 +64,11 @@ private actor FakePipes: USBPipes {
     func release() async { events.append(.release) }
 
     private var buttonPackets: [Data] = []
+    private(set) var buttonReads = 0
     func press(_ packets: [Data]) { buttonPackets += packets }
     /// The queued packets, then a wait that only cancelling ends, as a real interrupt read waits for a press.
     func readButton() async throws -> Data {
+        buttonReads += 1
         if !buttonPackets.isEmpty { return buttonPackets.removeFirst() }
         try await Task.sleep(for: .seconds(3600))
         throw ScannerError.timedOut
@@ -79,6 +82,45 @@ private func transport(over pipes: FakePipes) -> USBTransport {
 @Suite(.timeLimit(.minutes(1))) struct USBTransportTests {
     private let header = Data("INFOx0000000".utf8)  // 12 bytes of command header
     private let params = Data([0x01, 0x02, 0x03])
+
+    @Test func maintenanceWritesUseSeparateBulkTransfers() async throws {
+        func reply(_ command: String, _ body: String = "", fields: String = "") -> [Data] {
+            let header = SimulatedScanner.header(command, bodyLength: body.utf8.count, fields: fields)
+            return body.isEmpty ? [header] : [header, Data(body.utf8)]
+        }
+        let ack = Data([ESCI2.acknowledge])
+        var replies = [ack] + reply("INFO", "#PRDh007FF-680W\0")
+        let counts = "#ADFSCNTi0000021#ADFDCNTi0000034"
+        var current = "#ADFRKITx0000008#SAVd010#POFd000"
+        let changes = ["#ADFRKITx0000008#SAVd011#POFd000", "#ADFRKITx0000008#SAVd011#POFd030",
+                       "#ADFRKITx0000000#SAVd011#POFd030"]
+        for updated in changes {
+            replies += reply("FIN ") + [ack]
+            replies += reply("INFO", "#ADFRKITx0030D40")
+            replies += reply("CAPA", "#SAVRANGd001d120#POFLISTd000d030#ADFRKITx0000000xFFFFFFF")
+            replies += reply("RESA", counts + current)
+            replies += reply("PARA", fields: "#parOK  ")
+            replies += reply("RESA", counts + updated)
+            replies += reply("FIN ") + [ack]
+            current = updated
+        }
+        replies += reply("FIN ")
+        let pipes = FakePipes(replies: replies)
+        try await ScannerSession.withSession(transport: transport(over: pipes)) { session in
+            try await session.setSleepTimer(minutes: 11)
+            try await session.setPowerOffTimer(minutes: 30)
+            let report = try await session.resetRollerCounter(expectedCount: 8)
+            #expect(report.rollerKit?.used == 0 && report.counts?.feederSheets == 55)
+            #expect(report.power?.sleepMinutes == 11 && report.power?.powerOffMinutes == 30)
+        }
+        let transfers = await pipes.afterProbe.compactMap { event -> String? in
+            guard case .write(let data) = event else { return nil }
+            let text = String(decoding: data, as: UTF8.self)
+            return text.hasPrefix("PARA") || text.hasPrefix("#") ? text : nil
+        }
+        #expect(transfers == ["PARAx0000008", "#SAVd011", "PARAx0000008", "#POFd030",
+                              "PARAx0000010", "#ADFRKITx0000000"])
+    }
 
     @Test func buttonPacketsBecomeEventsBesideBulkTransfers() async throws {
         let start = Data([1, 1, 0, 0, 0, 0, 0, 0]), stop = Data([2, 0, 0, 0, 0, 0, 0, 0]), odd = Data([9, 9])
@@ -98,7 +140,8 @@ private func transport(over pipes: FakePipes) -> USBTransport {
     }
 
     @Test func buttonStreamEndsQuietlyOnCloseAndFailsWhenNotOpen() async throws {
-        let usb = transport(over: FakePipes())
+        let pipes = FakePipes()
+        let usb = transport(over: pipes)
         await #expect(throws: ScannerError.self) { for try await _ in usb.scanButtonEvents() {} }
 
         try await usb.open()
@@ -107,9 +150,73 @@ private func transport(over pipes: FakePipes) -> USBTransport {
             for try await _ in usb.scanButtonPackets() { count += 1 }
             return count
         }
+        // Closing before the listener starts would test the unopened case again.
+        #expect(try await eventually { await pipes.buttonReads == 1 })
         await usb.close()
         listener.cancel()  // FakePipes' wait ends only by cancelling; a real read ends when the interface goes
         #expect(try await listener.value == 0)
+    }
+
+    @Test(arguments: ScanSettings.Profile.allCases)
+    func startReportAllowsScanWithProfile(_ profile: ScanSettings.Profile) async throws {
+        let pipes = FakePipes(replies: [Data([0x06]), Data("STATx0000000".utf8), Data("PARAx0000000#parOK  ".utf8),
+                                        Data("TRDTx0000000".utf8), Data("INVDx0000000".utf8), Data("FIN x0000000".utf8)])
+        await pipes.press([Data([2, 0, 0, 0, 0, 0, 0, 0]), Data([1, 2, 0, 0, 0, 0, 0, 0]),
+                           Data([1, 1, 0, 0, 0, 0, 0, 0])])
+        let usb = transport(over: pipes)
+        try await usb.open()
+        try await usb.waitForStart()
+        #expect(await pipes.buttonReads == 3)
+        #expect(await pipes.events.isEmpty)
+
+        var settings = ScanSettings(profile: profile)
+        settings.cropMargin = -5
+        settings.colorMode = .green
+        try await ScannerSession.withSession(transport: usb, requiredModel: .unchecked) { session in
+            try await session.scan(settings) { _ in }
+        }
+        #expect(await pipes.afterProbe.contains(.write(settings.parameterBlock())))
+        #expect(await pipes.events.last == .release)
+    }
+
+    @Test func oneStartReadsBothSidesOfTwoSheets() async throws {
+        var replies: [Data?] = [Data([0x06]), Self.reply("STATx0000000"), Self.reply("PARAx0000000#parOK  "),
+                                Self.reply("TRDTx0000000")]
+        for (index, side) in ["A", "B", "A", "B"].enumerated() {
+            let jpeg = fakeScanJPEG(seed: UInt8(index))
+            let last = index == 3 ? "#lftd000" : ""
+            replies.append(SimulatedScanner.header("IMG ", bodyLength: jpeg.count, fields: "#typIMG\(side)"))
+            replies.append(jpeg)
+            replies.append(Self.reply("IMG x0000000#peni0002550i0001200#typIMG\(side)\(last)"))
+        }
+        replies.append(Self.reply("FIN x0000000"))
+        let pipes = FakePipes(replies: replies)
+        await pipes.press([Data([1, 1, 0, 0, 0, 0, 0, 0])])
+        let usb = transport(over: pipes)
+        try await usb.open()
+        try await usb.waitForStart()
+        let log = PageLog()
+        let summary = try await ScannerSession.withSession(transport: usb, requiredModel: .unchecked) { session in
+            try await session.scan(.documentDefaults) { log.append($0) }
+        }
+        #expect(summary.pageCount == 4)
+        #expect(log.all.map(\.side) == [.a, .b, .a, .b])
+        #expect(log.all.map(\.index) == [0, 0, 1, 1])
+        #expect(await pipes.buttonReads == 1)
+        #expect(await pipes.events.last == .release)
+    }
+
+    @Test func waitingForStartCanBeCancelled() async throws {
+        let pipes = FakePipes()
+        let usb = transport(over: pipes)
+        try await usb.open()
+        let wait = Task { try await usb.waitForStart() }
+        let reading = try await eventually { await pipes.buttonReads == 1 }
+        wait.cancel()
+        #expect(reading)
+        await #expect(throws: CancellationError.self) { try await wait.value }
+        #expect(await pipes.events.isEmpty)
+        await usb.close()
     }
 
     @Test func constantsMatchUpstream() {

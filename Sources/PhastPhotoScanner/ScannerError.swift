@@ -11,6 +11,7 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     case timedOut
     case unexpectedPacket(type: UInt16)
     case didNotEnterCommandMode
+    case maintenanceUnavailable
     /// `STAT` reported an error before the scan: feeder empty, jam, ...
     case notReady(ScannerStatus)
     case settingsRejected(ESCI2Fields)
@@ -42,6 +43,7 @@ public enum ScannerError: Error, Sendable, LocalizedError {
         case .timedOut: "The scanner stopped answering."
         case .unexpectedPacket(let type): "Unexpected packet type 0x\(String(type, radix: 16, uppercase: true))."
         case .didNotEnterCommandMode: "The scanner did not enter ESC/I-2 mode."
+        case .maintenanceUnavailable: "FF-680W maintenance mode is unavailable for this connection or scanner."
         case .notReady(let status): "The scanner isn't ready: \(status)."
         case .settingsRejected(let fields): "The scanner rejected the settings: \(fields)."
         case .scanFailed(let fields): "Scan error: \(fields)."

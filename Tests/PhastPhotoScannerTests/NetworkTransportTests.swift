@@ -14,9 +14,15 @@ final class ISTestServer: Sendable {
     let refusesLock: Bool
     private let listener: NWListener
     private let queue = DispatchQueue(label: "ISTestServer")
-    private let received = OSAllocatedUnfairLock<[ISPacketType]>(initialState: [])
+    private let received = OSAllocatedUnfairLock<[ISPacket]>(initialState: [])
+    private let jobReply: (@Sendable (ISPacket) async -> ISPacket)?
+    private let unlockReply: ISPacket
 
-    init(scanner: SimulatedScanner, hello: Data = Data([0x01, 0x04, 0x00, 0x00, 0x00]), refusesLock: Bool = false) throws {
+    init(scanner: SimulatedScanner, hello: Data = Data([0x01, 0x04, 0x00, 0x00, 0x00]), refusesLock: Bool = false,
+         unlockReply: ISPacket = ISPacket(type: ISPacketType.unlock.reply),
+         jobReply: (@Sendable (ISPacket) async -> ISPacket)? = nil) throws {
+        self.jobReply = jobReply
+        self.unlockReply = unlockReply
         self.scanner = scanner
         self.hello = hello
         self.refusesLock = refusesLock
@@ -24,7 +30,8 @@ final class ISTestServer: Sendable {
     }
 
     /// Packet types received from clients, in order.
-    var packetTypes: [ISPacketType] { received.withLock { $0 } }
+    var packets: [ISPacket] { received.withLock { $0 } }
+    var packetTypes: [ISPacketType] { packets.map(\.type) }
 
     func start() async throws -> UInt16 {
         listener.newConnectionHandler = { [self, hello] conn in
@@ -65,14 +72,25 @@ final class ISTestServer: Sendable {
         do {
             while true {
                 let packet = try await NetworkTransport.receivePacket(conn)
-                received.withLock { $0.append(packet.type) }
+                received.withLock { $0.append(packet) }
                 switch packet.type {
                 case .lock:
                     if refusesLock { return }
                     try await NetworkTransport.send(ISPacket(type: ISPacketType.lock.reply, payload: Data([0x06])), on: conn)
                 case .unlock:
                     await scanner.markClosed()
-                    try await NetworkTransport.send(ISPacket(type: ISPacketType.unlock.reply), on: conn)
+                    try await NetworkTransport.send(unlockReply, on: conn)
+                    return
+                case FF680WJobControl.writeJob.request.type:
+                    guard let jobReply else { return }
+                    let bytes = await jobReply(packet).encoded
+                    for part in [bytes.prefix(3), bytes.dropFirst(3).prefix(10), bytes.dropFirst(13)] where !part.isEmpty {
+                        try await withCheckedThrowingContinuation { (sent: CheckedContinuation<Void, Error>) in
+                            conn.send(content: part, completion: .contentProcessed { error in
+                                if let error { sent.resume(throwing: error) } else { sent.resume() }
+                            })
+                        }
+                    }
                 case .data:
                     guard let request = packet.dataRequest else { return }
                     let reply = try await scanner.handle(request.escI, replyLength: request.replyLength)
@@ -88,6 +106,24 @@ final class ISTestServer: Sendable {
 }
 
 @Suite(.timeLimit(.minutes(1)), .loopbackSockets) struct NetworkTransportTests {
+    @Test(arguments: ScanSettings.Profile.allCases)
+    func scanProfilesSurviveBlockSizeRetry(_ profile: ScanSettings.Profile) async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.acceptsBlockSize = false }
+        let server = try ISTestServer(scanner: scanner)
+        let port = try await server.start()
+        defer { server.stop() }
+        var settings = ScanSettings(profile: profile)
+        settings.cropMargin = 5
+        settings.colorMode = .blue
+        settings.gamma = .linear
+        let transport = NetworkTransport(host: "127.0.0.1", port: port, timeout: patience)
+        try await ScannerSession.withSession(transport: transport) { session in
+            try await session.scan(settings) { _ in }
+        }
+        #expect(await scanner.parameterBlocks == [settings.parameterBlock(), settings.parameterBlock(includingBlockSize: false)])
+    }
+
     @Test func sessionOverLoopback() async throws {
         let scanner = SimulatedScanner()
         await scanner.configure {

@@ -30,14 +30,22 @@ public actor SimulatedScanner {
     /// What the client did that a real scanner does not forgive.
     public enum Violation: Error, Sendable {
         case notInCommandMode
+        case wrongMode
         /// A command asked for more than the 64-byte header: a real scanner never answers and stays locked.
         case wouldHang(replyLength: Int)
         case bodyNotRead
         case malformedRequest
     }
 
-    public var infoBody = Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])
+    public var infoBody = Data(("#ADFTYPEFEED#ADFDPLX1SCN#ADFALGNCNTR#ADFAREAd850i0001550"
+        + "#ADFAMINd200d200#ADFAMAXd850i0024000#IMXi0065535i0065535#PRDh007FF-680W").utf8) + Data([0])
+    public var capabilitiesBody = Data(("#COLC024M008R008G008B008#FMTJPG #ADFDPLXCRP PEDTSKEWDFL1DFL3"
+        + "#JPGRANGd001d100#GMMUG10UG18#CRPRANGi-000020i0000020"
+        + "#RSMLISTd050d075d100d150d200d240d300d360d400d600#RSSLISTd050d075d100d150d200d240d300d360d400d600").utf8)
     public var statusBody = Data()
+    public var maintenanceInfo = Data("#ADFRKITi0200000#ADFrkiti0198000".utf8)
+    public var maintenanceCapabilities = Data("#SAVRANGd001d120#POFLISTd000d030d060d120d240d480d720#ADFRKITx0000000xFFFFFFF".utf8)
+    public var maintenanceResults = Data("#ADFSCNTi0000002#ADFDCNTi0000003#ADFRKITi0000005#SAVd010#POFd000".utf8)
     /// Fields in the `STAT` reply header, such as `#nrdBUSY`.
     public var statusHeaderFields = ""
     public var acceptsBlockSize = true
@@ -55,7 +63,8 @@ public actor SimulatedScanner {
     /// True once the transport was closed.
     public private(set) var closed = false
     private var pendingBody = Data()
-    private var inCommandMode = false
+    private enum Mode { case control, maintenance }
+    private var mode: Mode?
 
     public init() {}
 
@@ -64,15 +73,16 @@ public actor SimulatedScanner {
 
     public func markClosed() {
         closed = true
-        inCommandMode = false
+        mode = nil
     }
 
     public func handle(_ data: Data, replyLength: Int) throws -> Data {
-        if data == ESCI2.enterCommandMode {
-            inCommandMode = true
+        if data == ESCI2.enterCommandMode || data == ESCI2.enterMaintenanceMode {
+            guard mode == nil, replyLength == 1 else { throw Violation.wrongMode }
+            mode = data == ESCI2.enterCommandMode ? .control : .maintenance
             return Data([ESCI2.acknowledge])
         }
-        guard inCommandMode else { throw Violation.notInCommandMode }
+        guard let mode else { throw Violation.notInCommandMode }
         if data.isEmpty {
             let n = min(replyLength, maxChunk, pendingBody.count)
             let chunk = Data(pendingBody.prefix(n))
@@ -90,9 +100,25 @@ public actor SimulatedScanner {
 
         var name = command
         let reply: Reply
+        if command == "FIN " { self.mode = nil }
+        if mode == .maintenance {
+            guard parameters.isEmpty || command == "PARA" else { throw Violation.wrongMode }
+            switch command {
+            case "INFO": pendingBody = maintenanceInfo
+            case "CAPA": pendingBody = maintenanceCapabilities
+            case "RESA": pendingBody = maintenanceResults
+            case "PARA":
+                parameterBlocks.append(parameters)
+                let accepted = applyMaintenance(parameters)
+                return Self.header(command, bodyLength: 0, fields: accepted ? "#parOK  " : "#parFAIL")
+            case "FIN ": break
+            default: name = "INVD"
+            }
+            return Self.header(name, bodyLength: pendingBody.count, fields: "")
+        }
         switch command {
         case "INFO": reply = Reply(fields: "", body: infoBody)
-        case "CAPA": reply = Reply(fields: "", body: Data("#COLC024M008#FMTJPG ".utf8))
+        case "CAPA": reply = Reply(fields: "", body: capabilitiesBody)
         case "STAT": reply = Reply(fields: statusHeaderFields, body: statusBody)
         case "PARA":
             parameterBlocks.append(parameters)
@@ -116,6 +142,28 @@ public actor SimulatedScanner {
         return Self.header(name, bodyLength: reply.body.count, fields: reply.fields)
     }
 
+    /// Accept one maintenance field at a time and preserve all unrelated RESA fields.
+    private func applyMaintenance(_ block: Data) -> Bool {
+        let key: String
+        if block == Data("#ADFRKITx0000000".utf8) {
+            key = "#ADFRKIT"
+        } else {
+            guard block.count == 8, block[4] == UInt8(ascii: "d"),
+                  block.suffix(3).allSatisfy({ (48...57).contains($0) }),
+                  let minutes = Int(String(decoding: block.suffix(3), as: UTF8.self)) else { return false }
+            key = String(decoding: block.prefix(4), as: UTF8.self)
+            switch key {
+            case "#SAV" where (1...120).contains(minutes): break
+            case "#POF" where [0, 30, 60, 120, 240, 480, 720].contains(minutes): break
+            default: return false
+            }
+        }
+        guard let tag = maintenanceResults.range(of: Data(key.utf8)) else { return false }
+        let end = maintenanceResults[tag.upperBound...].firstIndex(of: UInt8(ascii: "#")) ?? maintenanceResults.endIndex
+        maintenanceResults.replaceSubrange(tag.lowerBound..<end, with: block)
+        return true
+    }
+
     /// A 64-byte reply header: the command, the body's length, the fields, padded with `#---`.
     public static func header(_ command: String, bodyLength: Int, fields: String) -> Data {
         let digits = String(bodyLength, radix: 16, uppercase: true)
@@ -129,6 +177,7 @@ public actor SimulatedScanner {
 
 /// Talks to a ``SimulatedScanner`` directly, like Wi-Fi does: chunks sent together.
 public struct SimulatedTransport: ScannerTransport {
+    public let maintenanceModeDelay: Duration? = .zero
     public let scanner: SimulatedScanner
     public var pollInterval: Duration
 

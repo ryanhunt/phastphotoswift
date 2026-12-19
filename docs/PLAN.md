@@ -368,12 +368,15 @@ resolution. Judge that on real handwritten backs (10.4), not on these marks.
   `FATL`, `RKIT`, `SPDC`, `ORGM`, `TOPF`, `TOPB`, `MAGF`, `DENB`, then `#ERR`, `#SAV`, `#POF`, `#D&T`, `#GLS`,
   `#PNC`, `#BSZ`: no `PURL`, `SPAD`, `RTRL` or `CLN `. Maintenance `INFO` has `RKIT`/`rkit` only, as expected.
   Over USB there was no wait after `FIN ` (the next `1C 5x` followed within 1 to 30 ms). The [HW] steps above
-  are still to be run with this package's own code.
+  were checked with the Swift package on 19 Dec 2026, including ordinary status after returning to control
+  mode on both USB and Wi-Fi. No paper was fed during these checks. See the
+  [maintenance results](PROTOCOL.md#usb-and-wi-fi-maintenance-reads).
 
-**11.6 Writes: reset the roller counter, set the timers.** *Not planned; needs a decision.* Epson's source sets
-these with `PARA` in maintenance mode, and has an administrator lock (`#als`) with a password hash. A library
-that can zero a counter by mistake is a liability; if an app needs "I replaced the rollers", specify it after
-11.5 works, with a typed, single-purpose call and its own **[HW]** session.
+**11.6 Maintenance writes.** [Timer changes and restoration](PROTOCOL.md#power-timers-and-roller-counter)
+were verified over USB and Wi-Fi with the public package methods as well as a temporary test. The package offers
+[separate timer setters and roller reset](DEVELOPER-GUIDE.md#power-timers-and-roller-replacement)
+on a selected route or session. Each validates the live report, writes one field and verifies the
+result. Roller reset requires the confirmed kit count and has been tested in simulation only.
 
 ## Phase 12: protocol gaps (not in ffscan)
 
@@ -404,18 +407,21 @@ USB session; write a parser only if it holds something 11.x lacks. Contents on f
 
 ## Phase 13: later (ROADMAP "Later")
 
-**13.1 Scan button over USB** [HW]. Started (December 2026), nothing checked on hardware: `ScanButtonEvent`,
+**13.1 Scan button over USB** [HW]. Start verified on macOS on 19 Dec 2026. Initial implementation: `ScanButtonEvent`,
 `USBTransport.scanButtonEvents()` on macOS (IOUSBHost interrupt read, no timeout, ended by an abort) and
 `phastphoto --usb button` to print the raw packets, tested with fake pipes. First hardware run (11 Dec 2026, a Mac on macOS 27, firmware 18.60): the endpoint opened, and **no packet arrived** in 75 s with the scanner idle or in 60 s inside a session (after `1C 58` and `INFO`), with Start and Stop pressed once in each. The scanner was not at rest: its Wi-Fi and AP lights were flashing in turn and `INFO` carried `#nrdBUSY`, so it was repeated the same day with the scanner settled and back on Wi-Fi: again **no packet**, in 45 s idle and 45 s in a session, with several presses of Start and Stop. A third run polled `STAT` every 100 ms beside the listener (`--status`) for 120 s while Start, Stop, slow mode and double-feed skip were pressed: no packet, and `STAT` stayed `#ERR ADF PE` (feeder empty) throughout, with no `#PB `. So on firmware 18.60 a press reaches the computer neither as an unprompted interrupt packet nor in `STAT`; Epson's software must ask for it some other way. The first version of the read used a synchronous `sendIORequest` on the interrupt pipe: with a bulk transfer beside it, every IOUSBHost call on the interface blocked (the abort too) and the process could not be killed for minutes. It now uses `enqueueIORequest` with every call on one queue, and listening beside status polls works.
 **The Windows capture (11 Dec 2026, Windows 11, firmware 18.60, USBPcap; details in PROTOCOL.md, USB, "What Epson's software does on Windows")** gave outcome C of [WINDOWS-BUTTON-CAPTURE.md](WINDOWS-BUTTON-CAPTURE.md), "nothing special": Start completes a read on `0x83` with `01 01 00 00 00 00 00 00` (seven presses, one packet each, none on release), and nothing is sent to the scanner first: Windows' own driver queues the read about 1 s after enumeration and Epson's software only reacts to the event. So the sentence above, "Epson's software must ask for it some other way", is wrong, and `ScanButtonEvent`'s Start bytes are right. Only Start is reported: Stop, slow mode, double feed skip and the Wi-Fi buttons sent nothing with the scanner idle. The first press after sleep sends nothing and only wakes the scanner (confirmed once on purpose; presses up to 5.5 minutes after the last USB traffic were reported, one about 8 minutes after was not). The endpoint's `wMaxPacketSize` is 8. The scanner has a second interface (`0x08`/`0x89`) that nothing used.
-So the Mac's read is what to fix. To check there, in this order: (1) was the scanner asleep at the first press, and were later presses within a few minutes of USB traffic; (2) the read length (8, not 64) and that the read is queued before the press; (3) that interface 0 is the one opened, in configuration 1; (4) whether the session's own `IMG ` probe and `1C 58` on open change anything (Windows had the read waiting with no ESC/I-2 traffic at all).
-Open: the Mac run above; Stop while a scan runs (needs a stack of about 10 blank sheets); a network capture for the button over Wi-Fi (run 8 of the capture plan); the driver selector for iPadOS; `ScannerWatch` starting on Start.
-New evidence makes this tractable: a public project reports 8-byte packets
-on interrupt endpoint `0x83`, `01 01 00 00 00 00 00 00` for Start and `02 00 …` for Stop, and that the first press
-after sleep only wakes the scanner. Files: `USBTransport.swift` (an `AsyncStream` of button events from the
-interrupt pipe on macOS), a new selector in `PhastPhotoUSBProtocol.h` and the driver for iPadOS, `ScannerWatch`
-(start on Start). Tests: fake pipes. Over Wi-Fi the button's route is unknown (`#PB ` in `STAT`, or Epson's
-Event Manager channel): capture `status --raw` while pressing it before designing anything.
+
+**Mac hardware result (19 Dec 2026).** An asynchronous read of one endpoint packet (eight bytes)
+on interface 0 received Start before any bulk commands. One press scanned both sides of one sheet.
+A fresh CLI run scanned two sheets from one press. ImageIO decoded all six files. See
+[USB Start](PROTOCOL.md#start-on-macos) and the [Mac command](DEVELOPER-GUIDE.md#the-scan-button-over-usb).
+Stop during a scan, the iPadOS interrupt selector and repeated button-triggered stacks in `ScannerWatch`
+remain open.
+
+Over Wi-Fi, [the Windows run](WIFI-START-MAC-HANDOFF.md) verified NetScanMonitor v3 with JOBW and JOBR.
+The [Mac receiver](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi) also scanned a two-sheet duplex stack
+without the PC, using the scanner's UDP table when multicast failed to arrive.
 
 **13.2 TLS network path.** Still not understood and nothing needs it while port 1865 answers. Leave.
 
@@ -445,7 +451,8 @@ ROADMAP status rows for phases 10–12, CI unchanged (all new tests run without 
 | 12 | 13.1 Scan button over USB | Low | 2 days | [HW] |
 | 13 | 12.3, 12.4 `LAM`, `LDF`, `EXI ` | Low | 1 day | [HW], owner |
 | 14 | 14.2 DriverKit entitlement | Low, start early | paperwork | — |
-| — | 11.6 Writes; 13.2 TLS | Not planned | — | decision |
+| — | 11.6 Maintenance writes | Implemented | Timers verified on hardware | Roller reset simulated only |
+| — | 13.2 TLS | Not planned | — | decision |
 
 Items 1–3 need no scanner beyond a final read-only check, and give an app firmware, kit wear, total scans,
 timers, clock and network details over Wi-Fi. Item 4 packs every "owner present" Wi-Fi experiment into one visit.

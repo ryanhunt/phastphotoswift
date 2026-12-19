@@ -13,6 +13,8 @@ public actor NetworkTransport: ScannerTransport {
     /// Longest wait for a connection or for any one reply.
     public nonisolated let timeout: Duration
     public nonisolated let pollInterval: Duration
+    /// Conservative interval used in the FF-680W hardware check.
+    public nonisolated let maintenanceModeDelay: Duration? = .milliseconds(500)
 
     /// The hello from the last ``open()``. While another client holds the scanner it names that client.
     public private(set) var hello: ScannerHello?
@@ -33,18 +35,35 @@ public actor NetworkTransport: ScannerTransport {
 
     public func open() async throws {
         guard connection == nil else { return }
+        try await claim(.lock())
+    }
+
+    /// Read the scanner's unsolicited greeting on a separate connection. Never send a lock.
+    func readAvailability() async throws -> ScannerHello.Availability {
+        let conn = NWConnection(to: endpoint, using: Self.parameters(for: endpoint, timeout: timeout))
+        defer { conn.cancel() }
+        return try await greeting(on: conn).availability
+    }
+
+    private func greeting(on conn: NWConnection) async throws -> ScannerHello {
+        try await guarded(conn) {
+            try await Self.start(conn, queue: queue)
+            let first = try await Self.receivePacket(conn, maximumLength: 1024)
+            guard first.type == .hello else { throw ScannerError.unexpectedPacket(type: first.type.rawValue) }
+            return ScannerHello(payload: first.payload)
+        }
+    }
+
+    private func claim(_ lock: ISPacket) async throws {
         let conn = NWConnection(to: endpoint, using: Self.parameters(for: endpoint, timeout: timeout))
         connection = conn
         do {
-            try await Self.start(conn, queue: queue)
-            let first = try await guarded(conn) { try await Self.receivePacket(conn) }
-            guard first.type == .hello else { throw ScannerError.unexpectedPacket(type: first.type.rawValue) }
-            let hello = ScannerHello(payload: first.payload)
+            let hello = try await greeting(on: conn)
             self.hello = hello
             // a busy scanner resets the connection instead of answering
             let reply = try? await guarded(conn) {
-                try await Self.send(.lock(), on: conn)
-                return try await Self.receivePacket(conn)
+                try await Self.send(lock, on: conn)
+                return try await Self.receivePacket(conn, maximumLength: 1)
             }
             guard reply == ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge])) else {
                 throw ScannerError.busy(holder: hello.holderAddress)
@@ -60,12 +79,37 @@ public actor NetworkTransport: ScannerTransport {
     }
 
     public func transfer(_ chunks: [Data], replyLength: Int) async throws -> Data {
-        guard let conn = connection else { throw ScannerError.notConnected }
         let escI = chunks.reduce(into: Data()) { $0.append($1) }
+        return try await exchange(.data(escI, replyLength: replyLength))
+    }
+
+    /// Each NetScan request owns a fresh short lock. Finish the current frame even on
+    /// cancellation so we can still unlock, but never report success after cancellation.
+    func perform(_ step: FF680WJobControl) async throws {
+        guard connection == nil else { throw ScannerError.sessionBusy }
+        try Task.checkCancellation()
+        try await claim(FF680WJobControl.lock)
+        do {
+            try Task.checkCancellation()
+            // Drain small malformed frames too, so unlock stays in sync.
+            let reply = try await exchange(step.request, maximumReplyLength: 1024)
+            guard reply.count == step.replyLength else {
+                throw ScannerError.connectionFailed("Invalid Wi-Fi Start job reply length.")
+            }
+            try await release()
+            try Task.checkCancellation()
+        } catch {
+            await close()
+            throw error
+        }
+    }
+
+    private func exchange(_ request: ISPacket, maximumReplyLength: Int? = nil) async throws -> Data {
+        guard let conn = connection else { throw ScannerError.notConnected }
         return try await guarded(conn) {
-            try await Self.send(.data(escI, replyLength: replyLength), on: conn)
-            let reply = try await Self.receivePacket(conn)
-            guard reply.type == ISPacketType.data.reply else {
+            try await Self.send(request, on: conn)
+            let reply = try await Self.receivePacket(conn, maximumLength: maximumReplyLength)
+            guard reply.type == request.type.reply else {
                 throw ScannerError.unexpectedPacket(type: reply.type.rawValue)
             }
             return reply.payload
@@ -73,13 +117,20 @@ public actor NetworkTransport: ScannerTransport {
     }
 
     public func close() async {
-        guard let conn = connection else { return }
+        try? await release()
+    }
+
+    private func release() async throws {
+        guard let conn = connection else { throw ScannerError.notConnected }
         connection = nil
-        _ = try? await guarded(conn) {
+        defer { conn.cancel() }
+        let reply = try await guarded(conn) {
             try await Self.send(.unlock(), on: conn)
-            return try await Self.receivePacket(conn)
+            return try await Self.receivePacket(conn, maximumLength: 0)
         }
-        conn.cancel()
+        guard reply.type == ISPacketType.unlock.reply else {
+            throw ScannerError.unexpectedPacket(type: reply.type.rawValue)
+        }
     }
 
     // MARK: - Connection plumbing
@@ -145,9 +196,12 @@ public actor NetworkTransport: ScannerTransport {
         }
     }
 
-    static func receivePacket(_ conn: NWConnection) async throws -> ISPacket {
+    static func receivePacket(_ conn: NWConnection, maximumLength: Int? = nil) async throws -> ISPacket {
         let header = try await receive(exactly: ISPacket.headerLength, from: conn)
         let (type, length) = try ISPacket.parseHeader(header)
+        if let maximumLength, length > maximumLength {
+            throw ScannerError.connectionFailed("The scanner sent an oversized IS reply.")
+        }
         let payload = length > 0 ? try await receive(exactly: length, from: conn) : Data()
         return ISPacket(type: type, payload: payload)
     }

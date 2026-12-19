@@ -55,8 +55,7 @@
 			</dict>
 		</dict>
 		<!-- The other ESC/I-2 models in ScannerModel.all (untested), interface 0. idProductArray stands in for idProduct
-		     (kUSBHostMatchingPropertyProductIDArray). An all-in-one's scanner may not be on interface 0: then it doesn't
-		     match. USBTransportTests checks this list against ScannerModel.usbProductIDs. -->
+		     (kUSBHostMatchingPropertyProductIDArray). ScannerModelTests checks this list against ScannerModel.usbProductIDs. -->
 		<key>PhastPhotoUSBDriverESCI2</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
@@ -75,8 +74,9 @@
 			<integer>1208</integer>
 			<key>idProductArray</key>
 			<array>
-				<integer>325</integer>	<!-- 0x0145 DS-5500, DS-6500, DS-7500 -->
-				<integer>326</integer>	<!-- 0x0146 DS-50000, DS-60000, DS-70000 -->
+				<integer>351</integer>	<!-- 0x015F FF-640 -->
+				<integer>325</integer>	<!-- 0x0145 DS-6500, DS-7500 -->
+				<integer>326</integer>	<!-- 0x0146 DS-60000, DS-70000 -->
 				<integer>332</integer>	<!-- 0x014C DS-510 -->
 				<integer>333</integer>	<!-- 0x014D DS-560 -->
 				<integer>336</integer>	<!-- 0x0150 DS-40 -->
@@ -126,17 +126,6 @@
 				<integer>395</integer>	<!-- 0x018B RR-70W -->
 				<integer>384</integer>	<!-- 0x0180 RR-600W -->
 				<integer>421</integer>	<!-- 0x01A5 RR-620W -->
-				<integer>2236</integer>	<!-- 0x08BC PX-M7050 Series, WF-8510 Series, WF-8590 Series -->
-				<integer>2252</integer>	<!-- 0x08CC PX-M7050FX Series, WF-R8590 Series -->
-				<integer>4430</integer>	<!-- 0x114E EW-052A Series, XP-2100 Series -->
-				<integer>4405</integer>	<!-- 0x1135 ET-2700 Series, L4150 Series -->
-				<integer>4426</integer>	<!-- 0x114A ET-M2140 Series, M2140 Series -->
-				<integer>4431</integer>	<!-- 0x114F ET-M3140 Series, M3140 Series -->
-				<integer>4419</integer>	<!-- 0x1143 L3150 Series, ET-2710 Series -->
-				<integer>4487</integer>	<!-- 0x1187 ET-2800 Series -->
-				<integer>4490</integer>	<!-- 0x118A ET-2810 Series, L3250 Series -->
-				<integer>4507</integer>	<!-- 0x119B XP-2150 Series -->
-				<integer>4529</integer>	<!-- 0x11B1 XP-2200 Series -->
 			</array>
 			<key>bConfigurationValue</key>
 			<integer>1</integer>

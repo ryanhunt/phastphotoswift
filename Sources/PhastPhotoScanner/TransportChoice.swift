@@ -24,6 +24,51 @@ public enum ScannerConnection {
         case usb
         case bonjour(DiscoveredScanner)
         case wifi(host: String)
+
+        /// Read the selected scanner only. USB uses a short maintenance session.
+        /// Wi-Fi uses lock-free SNMP unless `viaMaintenance` requests the same report as USB.
+        public func readHealth(community: String = "public", viaMaintenance: Bool = false) async throws -> ScannerHealth {
+            switch self {
+            case .bonjour(let scanner) where !viaMaintenance:
+                return try await ScannerHealthReader(scanner: scanner, community: community).read()
+            case .wifi(let host) where !viaMaintenance:
+                return try await ScannerHealthReader(host: host, community: community).read()
+            default:
+                return try await withMaintenanceSession { try await $0.maintenanceReport() }
+            }
+        }
+
+        /// Set the selected FF-680W's sleep timer and return its verified maintenance report.
+        @discardableResult
+        public func setSleepTimer(minutes: Int) async throws -> ScannerHealth {
+            try await withMaintenanceSession { try await $0.setSleepTimer(minutes: minutes) }
+        }
+
+        /// Set the selected FF-680W's power-off timer. Zero means off.
+        @discardableResult
+        public func setPowerOffTimer(minutes: Int) async throws -> ScannerHealth {
+            try await withMaintenanceSession { try await $0.setPowerOffTimer(minutes: minutes) }
+        }
+
+        /// Clear roller kit usage after replacement, only if it matches the confirmed count.
+        /// Tested with simulated scanners only.
+        @discardableResult
+        public func resetRollerCounter(expectedCount: Int) async throws -> ScannerHealth {
+            try await withMaintenanceSession { try await $0.resetRollerCounter(expectedCount: expectedCount) }
+        }
+
+        private func withMaintenanceSession(
+            _ operation: (ScannerSession) async throws -> ScannerHealth
+        ) async throws -> ScannerHealth {
+            try await ScannerSession.withSession(transport: ScannerConnection.make(self),
+                                                 requiredModel: "FF-680W", operation)
+        }
+    }
+
+    /// Read firmware, counters and consumables over USB or Wi-Fi. Automatic prefers USB.
+    public static func readHealth(for choice: TransportChoice = .automatic,
+                                  community: String = "public", viaMaintenance: Bool = false) async throws -> ScannerHealth {
+        try await route(for: choice).readHealth(community: community, viaMaintenance: viaMaintenance)
     }
 
     /// The outside world, injectable so the decision logic can be tested without a scanner.

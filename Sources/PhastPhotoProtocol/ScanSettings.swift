@@ -4,11 +4,38 @@ import Foundation
 ///
 /// Both sides of a duplex scan always share these settings: `PARB` answers `#parFAIL` to everything.
 public struct ScanSettings: Hashable, Sendable {
+    /// FF-680W starting points for either transport. A profile supplies defaults, not a wire token.
+    public enum Profile: String, Hashable, Sendable, CaseIterable {
+        case photos
+        case documents
+        case longDocuments = "long-documents"
+
+        /// Lengths from the FF-680W's EXI tables, in inches. Use the next higher
+        /// resolution's limit when the requested dpi falls between entries.
+        public static func maximumLength(at dpi: Int) -> Double {
+            if dpi <= 200 { return 240 }
+            if dpi <= 300 { return 215 }
+            return 53
+        }
+
+        public func defaultLength(at dpi: Int) -> Double {
+            switch self {
+            case .photos: 15.5
+            case .documents: dpi <= 300 ? 36 : 15.5
+            case .longDocuments: Self.maximumLength(at: dpi)
+            }
+        }
+    }
+
     public enum ColorMode: String, Hashable, Sendable, CaseIterable {
         /// 24-bit colour (`C024`).
         case color = "C024"
         /// 8-bit greyscale (`M008`).
         case gray = "M008"
+        /// Single-channel, 8-bit scans selected at acquisition.
+        case red = "R008"
+        case green = "G008"
+        case blue = "B008"
     }
 
     public enum Gamma: String, Hashable, Sendable, CaseIterable {
@@ -49,10 +76,14 @@ public struct ScanSettings: Hashable, Sendable {
     /// page runs to ``maximumLengthInches`` (36 in of backing below the print) and a stack stops after the first
     /// print. With it, each page is cut to the paper (an A4 print came back 8.3 x 11.75 in, an 80 mm receipt
     /// 3.1 in wide). The pages then have no backing around them, so don't crop them in software again
-    /// (``ScannedPage/hardwareCropped`` tells the pipeline). At 600 dpi firmware 18.60 still stops at the paper's end
-    /// but does not cut the width: pages come back the full 8.5 in wide with backing either side, so only a page
-    /// narrower than ``acquisitionWidth`` counts as cut (``isCut(width:)``).
+    /// (``ScannedPage/hardwareCropped`` tells the pipeline). At 600 dpi on firmware 18.60, a 36-inch request
+    /// returned the full feeder width. Setting ``maximumLengthInches`` to 15.5 restored width cropping on USB
+    /// and Wi-Fi. Use that setting only when every original fits within that length.
     public var hardwareCrop: Bool
+    /// Optional signed #CRP adjustment in scanner units. Positive values leave more margin.
+    /// nil omits the adjustment, while zero explicitly requests the neutral setting.
+    public var cropMargin: Int?
+    public static let cropMarginRange = -20...20
     /// JPEG quality, 1–100.
     public var jpegQuality: Int
     /// Gamma used when ``fastFotoColor`` is off.
@@ -61,8 +92,13 @@ public struct ScanSettings: Hashable, Sendable {
     /// gamma 1.0 and the captured RGB tables and matrix without changing the stored ``gamma``.
     /// Requires RGB. This does not apply software enhancements or assign an ICC profile.
     public var fastFotoColor: Bool
-    /// Height of the area requested, in inches: the longest print you expect. Real heights come back per page.
-    public var maximumLengthInches: Double
+    public private(set) var profile: Profile?
+    private var lengthOverride: Double?
+    /// The profile length follows changes to resolution until an explicit length is set.
+    public var maximumLengthInches: Double {
+        get { lengthOverride ?? profile?.defaultLength(at: resolution) ?? 36 }
+        set { lengthOverride = newValue }
+    }
     /// Width of the strip read, centred like the feeder; clamped to 2–8.5 in. Narrower sends less data.
     public var widthInches: Double
     /// Image block size (`#BSZ`). Without it the scanner sends 64 KB blocks, each costing two round trips,
@@ -81,6 +117,7 @@ public struct ScanSettings: Hashable, Sendable {
         widthInches: Double = 8.5,
         blockSize: Int? = ScanSettings.defaultBlockSize,
         hardwareCrop: Bool = true,
+        cropMargin: Int? = nil,
         fastFotoColor: Bool = false
     ) {
         self.resolution = resolution
@@ -90,52 +127,103 @@ public struct ScanSettings: Hashable, Sendable {
         self.doubleFeedDetection = doubleFeedDetection
         self.jpegQuality = jpegQuality
         self.gamma = gamma
+        self.lengthOverride = maximumLengthInches
         self.fastFotoColor = fastFotoColor
-        self.maximumLengthInches = maximumLengthInches
         self.widthInches = widthInches
         self.blockSize = blockSize
         self.hardwareCrop = hardwareCrop
+        self.cropMargin = cropMargin
+    }
+
+    /// Use the same FF-680W settings for a button press, a direct scan or a watch.
+    public init(profile: Profile, resolution: Int? = nil) {
+        self.init(resolution: resolution ?? (profile == .photos ? 600 : 300),
+                  hardwareDeskew: profile != .longDocuments,
+                  doubleFeedDetection: profile == .photos ? .level3 : (profile == .documents ? .level1 : .off))
+        self.profile = profile
+        self.lengthOverride = nil
     }
 
     public enum ValidationError: Error, Hashable, Sendable, CustomStringConvertible {
+        case unsupportedSetting(String)
         case fastFotoRequiresRGB
         case unsupportedResolution(Int)
         case jpegQualityOutOfRange(Int)
         case lengthOutOfRange(Double)
+        case exceedsProfileLimit(inches: Double, resolution: Int)
+        case cropMarginOutOfRange(Int)
+        case cropMarginRequiresCrop
         /// `length × dpi` exceeds 65535 lines: `#IMX` and the JPEG SOF height are 16-bit.
         case scanTooLong(inches: Double, resolution: Int)
 
         public var description: String {
             switch self {
+            case .unsupportedSetting(let name): "scanner does not advertise the requested setting (\(name))"
             case .fastFotoRequiresRGB: "FastFoto colour requires an RGB scan"
             case .unsupportedResolution(let dpi): "unsupported resolution \(dpi) dpi"
             case .jpegQualityOutOfRange(let q): "JPEG quality \(q) is outside 1–100"
             case .lengthOutOfRange(let l): "maximum length \(l) in is outside 2–240"
+            case .exceedsProfileLimit(let l, let dpi):
+                "length \(l) in exceeds the FF-680W limit of \(Profile.maximumLength(at: dpi)) in at \(dpi) dpi"
+            case .cropMarginOutOfRange(let margin): "crop margin \(margin) is outside -20…20"
+            case .cropMarginRequiresCrop: "a crop margin requires hardware crop"
             case .scanTooLong(let inches, let dpi):
                 "\(inches) in at \(dpi) dpi is \(Int(inches * Double(dpi))) lines; the most one page can have is \(ScanSettings.maximumLines)"
             }
         }
     }
 
-    public func validate() throws {
+    package func validateWireValues() throws {
         if fastFotoColor && colorMode != .color { throw ValidationError.fastFotoRequiresRGB }
+        guard (1...9_999_999).contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
+        guard (1...100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
+        guard widthInches.isFinite else { throw ValidationError.unsupportedSetting("ADF width") }
+        let lines = maximumLengthInches * Double(resolution)
+        guard lines.isFinite, lines >= 1, lines < 65_536 else { throw ValidationError.unsupportedSetting("JPEG height") }
+        if let blockSize, !(1...9_999_999).contains(blockSize) { throw ValidationError.unsupportedSetting("BSZ") }
+        if let cropMargin {
+            guard hardwareCrop else { throw ValidationError.cropMarginRequiresCrop }
+            guard (-999_999...9_999_999).contains(cropMargin) else { throw ValidationError.cropMarginOutOfRange(cropMargin) }
+        }
+    }
+
+    /// Validate against the FF-680W. For other feeders use ScannerCapabilities.validate(_:).
+    public func validate() throws {
         guard Self.supportedResolutions.contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
         guard (1 ... 100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
         guard (2 ... 240).contains(maximumLengthInches) else { throw ValidationError.lengthOutOfRange(maximumLengthInches) }
+        if profile != nil, maximumLengthInches > Profile.maximumLength(at: resolution) {
+            throw ValidationError.exceedsProfileLimit(inches: maximumLengthInches, resolution: resolution)
+        }
+        if let cropMargin {
+            guard hardwareCrop else { throw ValidationError.cropMarginRequiresCrop }
+            guard Self.cropMarginRange.contains(cropMargin) else { throw ValidationError.cropMarginOutOfRange(cropMargin) }
+        }
         guard Int(maximumLengthInches * Double(resolution)) <= Self.maximumLines else {
             throw ValidationError.scanTooLong(inches: maximumLengthInches, resolution: resolution)
         }
+        try validateWireValues()
     }
 
     /// The most lines one page can have: `#IMX` and the JPEG SOF height are 16-bit.
     public static let maximumLines = 65535
 
-    /// ffscan's app defaults (`app.py:43-52`): 300 dpi, colour, hardware deskew on, double-feed level 1,
-    /// JPEG quality 90, full 8.5 in width. Duplex, like ``SideMode/picture``.
-    public static var photoDefaults: ScanSettings {
-        ScanSettings(resolution: 300, colorMode: .color, duplex: true, hardwareDeskew: true,
-                     doubleFeedDetection: .level1, jpegQuality: 90, widthInches: 8.5)
-    }
+    /// Face-up photos, 600 dpi, 24-bit RGB, duplex, hardware crop and deskew, double-feed level 3.
+    /// Use for stacks where every print is at most 15.5 inches long.
+    public static let photo = ScanSettings(profile: .photos)
+
+    /// Face-down documents, 300 dpi, 24-bit RGB, duplex, hardware crop and deskew, double-feed level 1.
+    /// Use for stacks where every sheet is at most 36 inches long.
+    public static let document = ScanSettings(profile: .documents)
+
+    /// The same settings as ``photo``.
+    public static var photoDefaults: ScanSettings { .photo }
+
+    /// The same settings as ``document``.
+    public static var documentDefaults: ScanSettings { .document }
+
+    /// One long original at a time. Keep CRP with PEDT for paper-end detection on firmware 18.60.
+    public static var longDocumentDefaults: ScanSettings { ScanSettings(profile: .longDocuments) }
 
     /// These settings with `duplex` set for `mode` (`app.py:630`).
     public func with(sideMode mode: SideMode) -> ScanSettings {
@@ -153,7 +241,7 @@ public struct ScanSettings: Hashable, Sendable {
     public var acquisitionWidth: Int { Self.acquisitionWidth(widthInches: widthInches, resolution: resolution) }
 
     /// Whether a page `width` pixels wide was cut to the paper by ``hardwareCrop``. A page as wide as the scan area
-    /// was not (firmware 18.60 at 600 dpi), and still has backing for software crop.
+    /// may still have backing, as with a 36-inch request at 600 dpi on firmware 18.60.
     public func isCut(width: Int) -> Bool { hardwareCrop && width < acquisitionWidth }
 
     /// Whether a saved page `width` pixels wide is the feeder's full 8.5 in at a supported resolution, so it was
@@ -164,44 +252,65 @@ public struct ScanSettings: Hashable, Sendable {
 
     /// The `#ADF` flags: `DPLX`, `PEDT` (stop at the end of the paper), `SKEW`, `DFL1`/`DFL3`, and `CRP ` with
     /// ``hardwareCrop``, in SANE's order (`DPLX`, `SKEW`, `CRP `, `PEDT`).
-    public var feederFlags: String {
-        if hardwareCrop {
-            var flags = (duplex ? "DPLX" : "") + (hardwareDeskew ? "SKEW" : "") + "CRP PEDT"
-            switch doubleFeedDetection {
-            case .off: break
-            case .level1: flags += "DFL1"
-            case .level3: flags += "DFL3"
-            }
-            return flags
-        }
-        var flags = (duplex ? "DPLX" : "") + "PEDT" + (hardwareDeskew ? "SKEW" : "")
+    var requestedFlags: [String] { flags(paperEnd: false) }
+
+    private func flags(paperEnd: Bool) -> [String] {
+        var flags = duplex ? ["DPLX"] : []
+        if paperEnd && !hardwareCrop { flags.append("PEDT") }
+        if hardwareDeskew { flags.append("SKEW") }
+        if hardwareCrop { flags.append("CRP") }
+        if paperEnd && hardwareCrop { flags.append("PEDT") }
         switch doubleFeedDetection {
         case .off: break
-        case .level1: flags += "DFL1"
-        case .level3: flags += "DFL3"
+        case .level1: flags.append("DFL1")
+        case .level3: flags.append("DFL3")
         }
         return flags
     }
 
-    /// The `PARA` parameter block. `#BSZ` is included when ``blockSize`` is set and `includingBlockSize` is true.
+    public var feederFlags: String { encodedFlags(paperEnd: true) }
+
+    private func encodedFlags(paperEnd: Bool) -> String {
+        flags(paperEnd: paperEnd).map { $0.padding(toLength: 4, withPad: " ", startingAt: 0) }.joined()
+    }
+
+    package func acquisitionWidth(for capabilities: ScannerCapabilities?) -> Int {
+        capabilities == nil ? acquisitionWidth : Int(widthInches * Double(resolution))
+    }
+
+    /// FF-680W parameter block. The session supplies the connected feeder's geometry for other models.
     public func parameterBlock(includingBlockSize: Bool = true) -> Data {
-        let width = Self.acquisitionWidth(widthInches: widthInches, resolution: resolution)
-        let length = Int(maximumLengthInches * Double(resolution))
-        let left = (Int(Self.feederWidthInches * Double(resolution)) - width) / 2  // prints are centred
+        parameterBlock(for: nil, includingBlockSize: includingBlockSize)
+    }
+
+    package func parameterBlock(for capabilities: ScannerCapabilities?, includingBlockSize: Bool = true) -> Data {
+        let dpi = Double(resolution)
+        let width = acquisitionWidth(for: capabilities)
+        let length = Int(maximumLengthInches * dpi)
+        let fullWidth = capabilities?.maximumSize?.widthInches ?? Self.feederWidthInches
+        let spare = Int(fullWidth * dpi) - width
+        let left: Int
+        switch capabilities?.info.fields.values("ADF", named: "ALGN")?.first {
+        case .word("LEFT"): left = 0
+        case .word("RIGT"), .word("RGHT"): left = spare
+        default: left = spare / 2
+        }
+        let feederFlags = encodedFlags(paperEnd: capabilities?.feederFlags.contains("PEDT") ?? true)
 
         var p = ESCI2Parameters()
         // #ADF takes its 4-character flags concatenated as one run of bytes
         var data = Data("#ADF\(feederFlags)".utf8)
         p.append("COL", .word(colorMode.rawValue))
         p.append("FMT", .word("JPG"))
-        p.append("JPG", .decimal(jpegQuality))
+        if capabilities == nil || capabilities?.jpegQuality != nil { p.append("JPG", .decimal(jpegQuality)) }
         if fastFotoColor {
             Self.appendFastFotoColor(to: &p)
-        } else {
+        } else if capabilities == nil || capabilities?.gammas.isEmpty == false {
             p.append("GMM", .word(gamma.rawValue))
         }
         p.append("RSM", .integer(resolution))
         p.append("RSS", .integer(resolution))
+        if hardwareCrop, let cropMargin { p.append("CRP", .integer(cropMargin)) }
         p.append("ACQ", .integer(left), .integer(0), .integer(width), .integer(length))
         if includingBlockSize, let blockSize {
             p.append("BSZ", .integer(blockSize))

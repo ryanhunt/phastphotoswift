@@ -191,10 +191,12 @@ private func names(in folder: URL) -> [String] {
         let provenance = ScanProvenance(make: "Epson", model: "FF-680W", resolution: 300, software: "phastphoto")
         let now = Date(timeIntervalSince1970: 1_795_994_100)
         let jpeg = try Scans.picture()
-        for (mode, side, expected) in [(SideMode.fast, ScanSide.a, "picture"), (.both, .a, "back"), (.both, .b, "picture"),
-                                       (.back, .a, "back")] {
+        for (mode, side, documents, expected) in [(SideMode.fast, ScanSide.a, false, "picture"), (.both, .a, false, "back"),
+                                                  (.both, .b, false, "picture"), (.back, .a, false, "back"),
+                                                  (.both, .a, true, "front"), (.both, .b, true, "back")] {
             let page = ScanStamp.page(ScannedPage(index: 0, side: side, width: 360, height: 240, jpeg: jpeg),
-                                      provenance: provenance, info: nil, includeSerial: false, mode: mode, now: now, log: { _ in })
+                                      provenance: provenance, info: nil, includeSerial: false, mode: mode, documents: documents,
+                                      now: now, log: { _ in })
             #expect(page.side == side)
             let read = try #require(ScanProvenance.read(from: page.jpeg))
             #expect(read.scannedAt == now)
@@ -313,6 +315,25 @@ private func names(in folder: URL) -> [String] {
         #expect(names(in: out) == ["S_scan_001.jpg", "S_scan_001_back.jpg", "S_scan_002.jpg", "S_scan_002_back.jpg",
                                    "S_scan_003.jpg", "S_scan_003_back.jpg", "S_scan_004.jpg", "S_scan_004_back.jpg",
                                    "S_scan_005.jpg"])
+    }
+
+    @Test func documentStacksKeepFrontsAndBlankBacks() throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let spool = StackedSpool(RawSpool(directory: out, prefix: "document", mode: .both, stamp: "S", frontSide: .a))
+        let front = try Scans.picture()
+        let back = try Scans.blankBack()
+        for number in 1...2 {
+            for (side, jpeg, suffix) in [(ScanSide.a, front, ""), (.b, back, "_back")] {
+                let page = ScannedPage(index: 0, side: side, width: 360, height: 240, jpeg: jpeg)
+                let saved = try spool.write(page)
+                #expect(saved.side == side)
+                #expect(saved.url.lastPathComponent == "S_document_00\(number)\(suffix).jpg")
+                #expect(try Data(contentsOf: saved.url) == jpeg)
+            }
+            spool.endOfStack()
+        }
+        #expect(names(in: out).count == 4)
     }
 
     /// A raw file that can't be read still takes its print number and counts as failed; a run that processed

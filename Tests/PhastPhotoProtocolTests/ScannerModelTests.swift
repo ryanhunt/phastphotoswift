@@ -10,24 +10,16 @@ import Testing
         #expect(ScannerModel.named("DS-530")?.untestedNotice?.contains("DS-530 has not been tested") == true)
     }
 
-    /// SANE's list: 81 entries in epsonds.desc, with "WF-8510/8590 Series" split in two as epsonds.c has it.
-    @Test func everySANEModelOnceByName() {
-        #expect(ScannerModel.all.count == 82)
+    @Test func dedicatedFeedersOnly() {
+        #expect(ScannerModel.all.count == 61)
         #expect(Set(ScannerModel.all.map(\.name)).count == ScannerModel.all.count)
-        #expect(ScannerModel.all.filter { $0.kind == .document }.count == 57)
-        #expect(ScannerModel.all.filter { $0.kind == .receipt }.map(\.name) == ["RR-60", "RR-70W", "RR-600W", "RR-620W"])
-        #expect(ScannerModel.all.filter { $0.kind == .allInOne }.count == 20)
-        #expect(ScannerModel.named("FF-640") == nil)  // not ESC/I-2 as far as anyone has written down
-    }
-
-    @Test func allInOnesReportTheirProductIDAsPRD() {
-        #expect(ScannerModel.named("DS-530")?.productName == "DS-530")
-        #expect(ScannerModel.named("ET-2700 Series")?.productName == "PID 1135")
-        #expect(ScannerModel.named("PX-M7050 Series")?.productName == "PID 08BC")
-        #expect(ScannerModel.reporting(productName: "PID 1135").map(\.name) == ["ET-2700 Series", "L4150 Series"])
-        #expect(ScannerModel.reporting(productName: "PID 08BC").count == 3)
-        #expect(ScannerModel.reporting(productName: "FF-680W") == [.ff680w])
-        #expect(ScannerModel.reporting(productName: "DS-780N").isEmpty)
+        #expect(ScannerModel.all.allSatisfy { $0.kind != .allInOne })
+        #expect(ScannerModel.named("DS-50000") == nil)
+        #expect(ScannerModel.named("DS-5500") == nil)
+        #expect(ScannerModel.reporting(productName: "PID 1135").isEmpty)
+        #expect(ScannerModel.reporting(productName: "FF-640") == [.ff640])
+        #expect(ScannerModel.withUSBProductID(0x015F) == [.ff640])
+        #expect(ScannerModel.ff640.untestedNotice != nil)
     }
 
     @Test func productIDs() {
@@ -35,8 +27,8 @@ import Testing
         #expect(ScannerModel.usbProductIDs.first == 0x016B)
         #expect(Set(ScannerModel.usbProductIDs).count == ScannerModel.usbProductIDs.count)
         #expect(Set(ScannerModel.usbProductIDs) == Set(ScannerModel.all.map(\.usbProductID)))
-        #expect(ScannerModel.usbProductIDs.count == 63)
-        #expect(ScannerModel.withUSBProductID(0x0145).map(\.name) == ["DS-5500", "DS-6500", "DS-7500"])
+        #expect(ScannerModel.usbProductIDs.count == 53)
+        #expect(ScannerModel.withUSBProductID(0x0145).map(\.name) == ["DS-6500", "DS-7500"])
         #expect(ScannerModel.withUSBProductID(0x016E).map(\.name) == ["ES-60W", "ES-60WW", "ES-60WB"])
     }
 
@@ -52,7 +44,7 @@ import Testing
         let ff = ScannerInfo(fields: ESCI2Fields(parsing: Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])))
         #expect(ff.model == .ff680w && ff.hasDocumentFeeder)
         let allInOne = ScannerInfo(fields: ESCI2Fields(parsing: Data("#PRDh008PID 1135".utf8)))
-        #expect(allInOne.model?.name == "ET-2700 Series")
+        #expect(allInOne.model == nil)
         #expect(!allInOne.hasDocumentFeeder)
         #expect(ScannerInfo(fields: ESCI2Fields(parsing: Data("#ADFTYPEFEED".utf8))).model == nil)
     }

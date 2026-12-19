@@ -111,6 +111,20 @@ public struct ScannerHello: Hashable, Sendable {
     public var payload: Data
     public init(payload: Data) { self.payload = payload }
 
+    /// The acquisition lock at the instant the scanner sent its greeting.
+    public enum Availability: Hashable, Sendable {
+        case available
+        /// The holder's network address, when supplied. Keep this private.
+        case busy(holder: String?)
+        case unknown
+    }
+
+    public var availability: Availability {
+        if payload == Data([1, 4, 0, 0, 0]) { return .available }
+        if payload.starts(with: [1, 4, 0x81, 0, 1]) { return .busy(holder: holderAddress) }
+        return .unknown
+    }
+
     /// Address of the client holding the scanner, or `nil` when it's free.
     ///
     /// Busy payload: `01 04 81 00 01 01 01 <address length> <address bytes>`; a free scanner sends `01 04 00 00 00`.

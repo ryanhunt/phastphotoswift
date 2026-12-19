@@ -1,7 +1,7 @@
 > Copied from [ffscan](https://github.com/eg7eg7/ffscan/blob/a041a3fe018ef1d40f6bec3f0a4209da132d0b7e/docs/PROTOCOL.md)
 > (MIT, © 2026 ffscan contributors) at commit `a041a3f`. "ffscan" below refers to the Python original;
-> this package follows the same protocol. It has been tested on the FF-680W only; it also accepts the other ESC/I-2
-> models SANE lists, untested (see [Other ESC/I-2 models](#other-esci-2-models-local-note-untested)). Keep local
+> this package follows the same protocol. It has been tested on the FF-680W only; it also accepts selected ESC/I-2
+> feeders, untested (see [Other ESC/I-2 models](#other-esci-2-models-local-note-untested)). Keep local
 > additions in clearly marked notes so upstream changes can be merged.
 
 # FF-680W network protocol
@@ -157,22 +157,69 @@ full 8.5″ width, with the height as the longest photo you expect.
 - **No per-side settings.** `PARB` (settings for the second side) exists but answers `#parFAIL` to every
   parameter set, even one identical to `PARA`, and `CAPB` is empty: both sides of a duplex scan always share
   resolution, colour and quality.
-- **Hardware crop** (`CRP `) is accepted but has no visible effect. ffscan crops in software, as Epson's
-  own software does (`ESSWAutoSize` in its model file).
-  *phastphotoswift, 27 Nov 2026, firmware 18.60.SP14P2:* not on this firmware. There `PEDT` alone is ignored, so
+- **Hardware crop** (`CRP `) depends on firmware and requested scan length. Upstream ffscan reported no
+  visible effect. On the FF-680W with firmware 18.60.SP14P2 (27 Nov 2026), `PEDT` alone is ignored, so
   every page runs to the full `#ACQ` height (`#pen` echoes it back) and a stack stops after the first print.
   `#ADF…CRP PEDT…` makes the scanner stop at the paper's end and cut each side to the paper, in both directions:
   an A4 print came back 2490 × 3524 at 300 dpi, and two 80 mm receipts 938 px wide, one per page. SANE's epsonds
   backend found the same on the FF-680W (sane-backends MR 919). ffscan's own code gave 2550 × 10800 on this
   scanner. With `CRP ` there is no backing left around the print to crop in software.
-  *29 Nov 2026:* except at 600 dpi, where it still stops at the paper's end but returns the full 8.5 in width
-  (5100 px) with backing either side of a 6x4 print. A page as wide as the scan area was not cut, so it still
-  needs software crop (`ScanSettings.isCut(width:)`).
+  *29 Nov 2026:* at 600 dpi with a 36-inch request the scanner stopped at the paper's end but returned the
+  full 8.5-inch width with backing on both sides. [Shortening the request](#hardware-crop-at-600-dpi)
+  restored hardware width cropping. Keep checking the returned width (`ScanSettings.isCut(width:)`).
 - **The feeder takes the bottom sheet first**, as Epson's loading guide shows: a stack scans in the reverse of the
   order it is stacked in, top to bottom.
 - **Photos added mid-scan:** a print added after `#lftd000` isn't fed; start a new `TRDT`.
 - **The 300 dpi edge strip.** The outermost columns of a 300 dpi scan differ from the grey backing; sample
   the background colour slightly inward when cropping.
+
+### Hardware crop at 600 dpi
+
+On 19 Dec 2026, the FF-680W (18.60.SP14P2) scanned a narrow test sheet in duplex at 600 dpi.
+The requested width was always 5100 pixels. The only change within each pair was the maximum
+height in `#ACQ`. The measurements below are scanner results before any image processing.
+
+| Connection and parameters | Maximum height | Side A (px) | Side B (px) |
+|---|---:|---:|---:|
+| Wi-Fi, document preset | 21600 (36 in) | 5100 × 2484 | 5100 × 2484 |
+| Wi-Fi, document preset | 9300 (15.5 in) | 1796 × 2472 | 1796 × 2456 |
+| USB, document preset | 9300 (15.5 in) | 1836 × 2456 | 1804 × 2464 |
+| USB, FastFoto feeder and crop parameters | 21600 (36 in) | 5100 × 21600 | 5100 × 21600 |
+| USB, FastFoto feeder and crop parameters | 9300 (15.5 in) | 2108 × 2768 | 2100 × 2752 |
+
+The 15.5-inch request is `#ACQi0000000i0000000i0005100i0009300`. The scanner's `EXI ` reply
+lists 15.5 inches as the normal-speed limit at 600 dpi and 36 inches at 300 dpi. These two
+lengths were tested at 600 dpi. The exact point at which cropping changes is unmeasured.
+With paper loaded, neither USB nor Wi-Fi returned a pre-feed size in `STAT` (empty body and
+no `#PSZ`, the field Epson Scan 2 checks for detected document size). `RESA` gives the requested
+area. The `#pen` dimensions arrive after `PARA` and `TRDT`, too late to select a different
+hardware crop for that sheet. Avoid a short maximum when a stack might contain longer originals.
+
+The document preset used `#ADFDPLXSKEWCRP PEDT`. A temporary USB test used the feeder and crop
+fields from the [Windows FastFoto capture](#what-epsons-software-does-on-windows-usb-capture)
+(`#ADFCRP DFL3DPLX`, `#CRPi0000020`, `#DFAi0000000i0001550`, `#LAMOFF `, `#PAGd000`).
+It retained our standard gamma and JPEG settings. The photo combination left a larger area.
+Multiple controls differed between the two profiles, so this comparison cannot isolate the
+effect of the numeric `#CRP` adjustment alone.
+
+In the installed Mac FastFoto 2.1.17, `ScanAndEdit._scan` caps the scanner resolution at 600 dpi
+and sets double-feed detection and long-paper mode by photo type. `DCScanController.applySettings`
+selects automatic or long document size, requests duplex, colour and paper deskew, and sets
+transfer compression quality 93. Driver settings can be translated before reaching the wire.
+The [Epson user guide](https://files.support.epson.com/docid/cpd5/cpd55191.pdf#page=65) distinguishes
+panoramas over 15.5 inches. The [Mac document captures](https://github.com/mtheuma/epson2paperless/tree/b48c45cf3158a1f75844878be31d598ca11772e4/tools/pcap-extract/captures/ff-680w)
+show `SKEW` and `DFL1` at lower resolutions. No separate photo/document flag was identified.
+The 600 dpi tests used the Swift client. There is no direct 600 dpi FastFoto wire capture here.
+
+### FF-680W profile checks
+
+The [profiles](DEVELOPER-GUIDE.md#ff-680w-scan-profiles) use the same ESC/I-2 parameters on USB and
+Wi-Fi. Separate sessions on firmware 18.60.SP14P2 accepted the generated `PARA` blocks. `RESA` confirmed
+the settings for each profile, long paper at 200, 300 and 600 dpi, crop margin values −20, −1, 0, 1
+and 20, and all five `COL` modes with the two `GMM` choices represented. The `CRP ` flag in `#ADF`
+enables hardware crop. The optional separate `#CRP` integer adjusts its margin, for example
+`#CRPi-000005` for −5. These were parameter checks without `TRDT`. The maximum paper lengths
+have not been physically fed.
 
 ## USB
 
@@ -199,12 +246,24 @@ then the body).
   the scanner ejected sheets after such a recovery (iPad, 29 Nov 2026). With no `#ERR` the status still isn't
   ready; `ScannerStatus` reads both. To tell a fresh scanner from one
   mid-scan without breaking that rule, send `IMG ` before `1C 58`: outside command mode it gets a one-byte NAK
-  (`15`), in command mode without a scan `INVD`. `USBTransport` does this on every open (about 0.7 s).
+  (`15`), in command mode without a scan `INVD`. `USBTransport` does this before the first bulk command
+  after opening (about 0.7 s). The interrupt listener can wait for Start before this check.
 - **Unplugging mid-scan** aborts the transfer (`kIOReturnAborted`, "Unable to send IO.") and resets the scanner's
   USB side: after replugging it answers `IMG ` with the NAK of a fresh scanner.
 - **A cancel** (`CAN ` between `IMG ` polls) stops a stack within a page, with no jam.
 - Measured at 600 dpi: each side's data arrives in ~0.3 s of transfer, against ~4.5 s over Wi-Fi. A print then
   takes ~6.5 s, the scanner's own speed, for one side or both.
+
+### Start on macOS
+
+Claim interface 0, configuration 1 and queue one asynchronous interrupt read on `0x83` before any bulk
+commands. Size the request to the endpoint's advertised maximum packet size. On the FF-680W the Start
+report fills exactly eight bytes. Earlier 64-byte reads never completed on a single press. No `STAT`
+polling or setup command is needed. After the report, run the usual scan session on the same transport.
+
+On 19 Dec 2026 (macOS 27.2.1), `phastphoto --usb scan --on-start --preset documents` received
+`01 01 00 00 00 00 00 00` on two separate runs. One press scanned one sheet and a second run scanned
+two sheets from one press. ImageIO decoded the six JPEGs. Both runs released the interface.
 
 ### What Epson's software does on Windows (USB capture)
 
@@ -299,30 +358,88 @@ The cause is not known. This package must never send `fwup`.
 
 ## Other ESC/I-2 models (local note, untested)
 
-`ScannerModel.all` lists 82 Epson models that SANE's epsonds backend drives with the same ESC/I-2 commands
-(sane-backends `doc/descriptions/epsonds.desc` and the model table in `backend/epsonds.c`, master, read 11 Dec 2026):
-WorkForce DS and ES document scanners, RapidReceipt RR scanners, some all-in-ones, and the FF-680W. This package
-accepts them all. **Only the FF-680W has been tried.** What SANE's code says about the others:
+`ScannerModel.all` includes the FF-680W and selected DS, ES and RR feeders from SANE's epsonds backend
+(sane-backends `doc/descriptions/epsonds.desc` and `backend/epsonds.c`, master, read 11 Dec 2026).
+The FF-640 is a separate untested entry. [VueScan 9.5.90](https://www.hamrick.com/newsletter/Newsletter-8.html)
+lists it among ESC/I-2 scanners. [OEM Drivers](https://oemdrivers.com/image-scanner-epson-fastfoto-ff-640)
+reports USB `04B8:015F`. Confirm the descriptors, expected `#PRD` of `FF-640` and control replies on hardware.
+**Only the FF-680W has been tried.**
 
 - **Discovery is the same.** epsonds browses Bonjour `_scanner._tcp`, keeps instances named "EPSON…", and looks the
   TXT `mdl` up in its model list. Its network code uses the same "IS" packets on TCP 1865.
-- **`#PRD` is the model name**, except on all-in-ones, which report `PID` and their USB product ID: `PID 1135` for
-  the ET-2700 and L4150 Series, which share that ID. Bonjour's `mdl` is the name people know (`ET-2700 Series`).
 - **`#BSZ`:** epsonds asks the DS-70, DS-80W, ES-50, ES-55R, ES-60W and ES-65WR for 256 KiB blocks
   (`#BSZi0262144`), every other model for 1 MiB. `ScannerSession` lowers the block size to
   `ScannerModel.maximumBlockSize` (also 256 KiB for the ES-60WW and ES-60WB, which share the ES-60W's USB ID).
 - **Upside-down second side:** epsonds turns the back side of duplex scans (side B here) 180° for the DS-1610,
   DS-1630 and DS-1660W. This package leaves the pages as they come (`ScannerModel.backSideUpsideDown`).
 - **Colour:** epsonds sets a colour matrix for some model families. This package doesn't; the FF-680W needs none.
-- **Flatbed-only all-in-ones** list no `#ADF` in `INFO`. This package scans from the feeder only, so the session
-  throws `noDocumentFeeder` before `PARA`.
-- **USB:** the product IDs are in `ScannerModel`; epsonds leaves the interface and endpoints to SANE's USB layer.
-  On a Mac `USBTransport` claims the first vendor-specific interface (class `0xFF`), else interface 0, and reads the
-  bulk and interrupt endpoints from its descriptors. The iPad driver matches interface 0 of the listed product IDs
-  (`idProductArray`) and reads its bulk endpoints from the descriptors. An all-in-one whose scanner is not on
-  interface 0 is not matched on an iPad.
-- `ScanSettings`' resolutions, feeder width and `#ADF` flags are the FF-680W's. Another model's `CAPA` says what it
-  takes.
+- **Feeder only.** Require `INFO #ADF`. Use `AMIN` and `AMAX` (fallback `AREA`) in hundredths of an inch.
+  The iPad driver matches interface 0. The Mac reads endpoints from the USB descriptors.
+- **Untested models.** Before `PARA`, check both `RSM` and `RSS` against `CAPA` lists or ranges, require JPEG
+  and the selected colour and feeder flags, and send `PEDT` only when advertised. Omit absent `GMM` and
+  `JPG` controls at their default settings. This uses control `CAPA`, separate from maintenance mode.
+
+## USB and Wi-Fi maintenance reads
+
+On 19 Dec 2026 the Swift package read an FF-680W running 18.60.SP14P2 over USB and Wi-Fi.
+In an open control session, send `FIN `, enter maintenance with `1C 5A` (one-byte ACK), read
+`INFO`, `CAPA` and `RESA` with empty parameter blocks, then send `FIN ` and return to control
+with `1C 58` (one-byte ACK). Read the 64-byte header and pull the body separately as usual.
+No `PARA`, clock write, counter reset or paper feed is needed. The Wi-Fi test allowed 500 ms
+after each mode-ending `FIN `. USB required no delay. Ordinary `STAT` worked after both reads.
+
+| Field | Meaning on the tested FF-680W |
+|---|---|
+| Control `#PRV`, `#S/N` | Device revision and serial number |
+| Maintenance INFO `#ADF RKIT`, `#ADF rkit` | Roller life (200,000 sheets) and near-end warning (198,000) |
+| RESA `#ADF RKIT` | Sheets on the installed roller kit |
+| RESA `#ADF SCNT`, `#ADF DCNT` | Single-sided and duplex sheets. Their sum matched the lifetime ADF count. |
+| RESA `#ADF JAM ` | Jam count |
+| RESA `#ADF DFUS`, `#ADF DFLN` | Ultrasonic and length detection counters. DFUS matched SNMP with DFLN zero. If DFLN is missing or nonzero, retain the raw counters and leave the combined total unknown. |
+| RESA `#SAV`, `#POF` | Sleep and power-off minutes. CAPA lists power-off choices. |
+
+Both maintenance paths agreed with the SNMP sheet, jam, double-feed, roller and timer values.
+The public API returned the same roller warning threshold and device revision over both transports.
+The network scanner was available again after the read.
+
+### Power timers and roller counter
+
+On 19 Dec 2026 a temporary Swift test changed the FF-680W's timers over USB and then over Wi-Fi
+on firmware 18.60.SP14P2. Both connections reported the same maintenance `CAPA` choices.
+
+| Setting | Allowed minutes | Temporary change | Restored |
+|---|---|---|---|
+| Sleep (`#SAV`) | 1–120 | 11 | 10 |
+| Power-off (`#POF`) | 0 (Off), 30, 60, 120, 240, 480, 720 | 30 | Off |
+
+In maintenance mode the test sent one field per `PARA` using a three-digit decimal value.
+It checked `#parOK` and read `RESA` after each write. A fresh session confirmed the changed pair.
+On each transport the test then restored the original values in reverse order, checked them in a
+new session and verified them independently over SNMP. Roller usage and lifetime sheet counts
+were unchanged. The test checked saved values across sessions. It did not time the idle transitions
+or power-cycle the scanner.
+
+A second hardware test used the public `ScannerConnection.Route.setSleepTimer(minutes:)` and
+`setPowerOffTimer(minutes:)` methods on USB and the selected Bonjour route. Both methods returned
+the requested values. A new session and independent SNMP reads confirmed both the temporary
+settings and the restoration shown above on each connection. The roller and lifetime counts
+were unchanged.
+
+The [package setters](DEVELOPER-GUIDE.md#power-timers-and-roller-replacement) use the same sequence
+for each change under the session's wire lock. They check `CAPA` (`#SAVRANG` or `#POFLIST`) and
+current `RESA` before sending a single `PARA` field such as `#SAVd011` or `#POFd030`. A second
+`RESA` must confirm the requested change and preserve the other timer and counts. Health reads
+and SNMP remain read-only.
+
+**Roller reset has only been tested in simulation.** Both transports advertised a maintenance `#ADF RKIT` range
+including zero. Epson's [FF-680W guide](https://files.support.epson.com/docid/cpd5/cpd55191.pdf#page=88)
+documents resetting the kit count after roller replacement. The Epson Scan 2 source has a dedicated
+[roller counter setting](https://github.com/mfeldheim/epsonscan2/blob/301c366f73a4bd648c07cce9c8730ee92f2bef92/src/ES2Command/Src/Command/ESCI2/ESCI2Accessor.cpp#L6873-L6880)
+and a [separate reset action](https://github.com/mfeldheim/epsonscan2/blob/301c366f73a4bd648c07cce9c8730ee92f2bef92/src/Standalone/configurationdialog.cpp#L338-L346).
+The [maintenance parameter encoder](https://github.com/mfeldheim/epsonscan2/blob/301c366f73a4bd648c07cce9c8730ee92f2bef92/src/ES2Command/Src/Command/ESCI2/ESCI2Command.cpp#L1283-L1295)
+uses a hexadecimal counter. The separate reset method checks that the range starts at zero and
+the live usage matches the caller's confirmed count. It sends only `#ADFRKITx0000000` and checks
+for zero usage with unchanged lifetime counts and timers. No counter write was sent to hardware.
 
 ## SNMP (scanner health)
 
@@ -352,11 +469,54 @@ After 11.5 minutes idle (sleep timer 10 minutes) it still answered, in 0.1–0.2
 don't wake it (the owner watched the power light). `sysUpTime` is the
 network interface's uptime, not the scanner's: it restarted during the session, around when the Utility set the timers.
 
+## Wi-Fi Start (FF-680W)
+
+**Registration.** The FF-680W advertises its model, UUID and availability over Bonjour independently
+of the Wi-Fi Start registration. The scanner stores a single receiver name. The Mac uses the
+[Windows pairing format](WIFI-START-PROTOCOL.md) with SNMP v1 community `epson` for this binding.
+The health reader remains read-only. A nonempty name is preserved byte for byte, including any trailing
+period. An empty OCTET STRING means no name. A failed GET does not establish that the slot is empty.
+
+Before a change, check the expected old value, verify the actual FF-680W product with a short
+`INFO` session and read the old value again. This reduces the chance of overwriting a concurrent change.
+There is no atomic compare-and-swap. Send a single SET and check the echoed binding and a fresh GET.
+On a lost SET reply, check with GET before doing anything else. The library limits new names to
+15 printable ASCII bytes based on known working examples. The firmware's exact limit is unknown.
+On 19 Dec 2026 the Mac registered a temporary receiver on an FF-680W, confirmed the saved value,
+then restored and verified the previous name. No sheet was fed in this registration test.
+
+The button uses NetScanMonitor v3 and the scanner's stored destination name. Read it with SNMP v1 GET at
+`1.3.6.1.4.1.1248.1.1.3.1.10.2.5.0`. Match the stored name when replying to the scanner's `02 06` multicast
+announcement on `239.255.255.253:2968`. The `02 07` response goes to the scanner's UDP port 2968 from an
+ephemeral port. It echoes both bytes of the announcement's transaction ID and includes the Mac's IPv4 address
+and TCP event port. Use the 24-bit packet length and 16-bit field lengths from the Windows capture.
+
+On the tested FF-680W the MIB-II `udpLocalPort` row for `0.0.0.0:2968`
+(`1.3.6.1.2.1.7.5.1.2.0.0.0.0.2968`, SNMP v1 GET, community `public`) returned `noSuchName` when idle
+and INTEGER 2968 during Start discovery. While armed, the Mac checks every 300 ms. If a multicast
+announcement hasn't arrived, it waits another 80 ms and rechecks before sending direct v3 replies.
+The row carries no transaction ID. The observed counter advanced once per press. Try the saved hint
+plus one first, allowing for replies still in flight and missed presses, then a window of 32 IDs
+starting at 1. Check the row before each reply. Stop on a real announcement, port closure or JobList.
+A full window advances only for a subsequent press. The last ID offered can differ from the one
+accepted. A port opening alone never starts acquisition.
+
+The scanner posts `JobList` and then `PushScan` with `JobNumberIn` 0 to TCP port 2968. For each request,
+open a fresh connection to the configured scanner on TCP 1865. Read the welcome, take a 30-second lock,
+send IS job packet `0x2300` (`JOBW` for the list, `JOBR` for job zero) and check the `0xA300` response
+(0 or 8 bytes respectively). Require the empty `0xA101` unlock reply before answering OK over TCP 2968.
+The [Windows hardware run](WIFI-START-MAC-HANDOFF.md) verified this order. After `PushScanResponse`,
+open a normal session with its own lock and scan the full feeder with the caller's settings. Echo `x-uid` and `x-protocol-version` and select the SOAP response by operation
+(`JobListResponse`, `PushScanResponse`, or `ScanEndResponse`). Respond to `ScanEnd` while the listener is still
+running. The [original Windows traces](WIFI-START-PROTOCOL.md)
+confirm the multicast packet layout and the three response names. They excluded TCP 1865. See the
+[epson2paperless protocol reference](https://github.com/mtheuma/epson2paperless/blob/b48c45cf3158a1f75844878be31d598ca11772e4/docs/PROTOCOL-REFERENCE.md)
+for the observed wire fields and job record. To record this exchange without changing the pairing, see the
+[Windows Wi-Fi capture runbook](WINDOWS-WIFI-START-CAPTURE.md).
+
 ## 4. Not covered yet
 
-- The **Scan button** over Wi-Fi (push-scan events; Epson's model file names `com.epson.EventManager`
-  as the destination). Over USB the Start button is known (see USB, "What Epson's software does on Windows");
-  not yet known there: Stop while a scan runs, and why a Mac's read on `0x83` saw no packet.
+- Over USB, Stop during a scan.
 - The newer TLS network path (`ESNWInterface`).
 
 ## Method

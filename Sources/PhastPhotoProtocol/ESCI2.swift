@@ -4,6 +4,8 @@ import Foundation
 public enum ESCI2 {
     /// `FS X`: switch to ESC/I-2. The scanner answers ``acknowledge``.
     public static let enterCommandMode = Data([0x1C, 0x58])
+    /// `FS Z`: maintenance mode, after leaving control mode with FIN.
+    public static let enterMaintenanceMode = Data([0x1C, 0x5A])
     public static let acknowledge: UInt8 = 0x06
     /// Every reply starts with a header of this size; the body is read separately.
     public static let replyHeaderLength = 64
@@ -235,6 +237,8 @@ public struct ESCI2Command: RawRepresentable, Hashable, Sendable, CustomStringCo
     public static let backCapabilities = ESCI2Command(rawValue: "CAPB")
     /// Status: no `#ERR` means ready.
     public static let status = ESCI2Command(rawValue: "STAT")
+    /// Read current values. The maintenance mode reply includes ADF counters.
+    public static let results = ESCI2Command(rawValue: "RESA")
     /// Scan settings.
     public static let parameters = ESCI2Command(rawValue: "PARA")
     /// Start the scan: the scanner starts feeding.

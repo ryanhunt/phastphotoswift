@@ -1,12 +1,8 @@
 import Foundation
 
-/// What the scanner's buttons send on USB interrupt endpoint `0x83`: 8-byte packets, `01 01 00 00 00 00 00 00` for
-/// Start and `02 00 ...` for Stop.
-///
-/// **Not confirmed on this scanner.** The packets are a public project's report (docs/PLAN.md 13.1), which also
-/// says the first press after sleep only wakes the scanner. One hardware run (11 Dec 2026, firmware 18.60) saw no
-/// packets at all, with the scanner busy with its Wi-Fi at the time. Only the first byte is read; a packet that fits
-/// neither is kept whole in ``unknown(_:)`` so a hardware check can show it (`phastphoto --usb button`).
+/// Button reports on USB interrupt endpoint `0x83`. Windows and macOS confirmed the exact FF-680W Start report,
+/// `01 01 00 00 00 00 00 00`. A press after sleep only wakes the scanner.
+/// The reported Stop format (`02 00 ...`) still needs an FF-680W hardware check during a scan.
 public enum ScanButtonEvent: Hashable, Sendable {
     /// The Start button.
     case start
@@ -16,12 +12,15 @@ public enum ScanButtonEvent: Hashable, Sendable {
     case unknown(Data)
 
     public static let packetLength = 8
+    private static let startPacket = Data([0x01, 0x01, 0, 0, 0, 0, 0, 0])
 
     public init(packet: Data) {
-        switch packet.first {
-        case 0x01 where packet.count == Self.packetLength: self = .start
-        case 0x02 where packet.count == Self.packetLength: self = .stop
-        default: self = .unknown(Data(packet))
+        if packet == Self.startPacket {
+            self = .start
+        } else if packet.count == Self.packetLength, packet.first == 0x02 {
+            self = .stop
+        } else {
+            self = .unknown(Data(packet))
         }
     }
 }

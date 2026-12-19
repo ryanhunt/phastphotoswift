@@ -343,6 +343,25 @@ struct LoneWordAnalyzer: PrintAnalyzer {
         #expect(image.width == 360 && image.height == 240)
     }
 
+    @Test(arguments: [true, false])
+    func assembledPrintsCropEachSideIndependently(pictureWasCut: Bool) async throws {
+        let back = ScannedPage(index: 0, side: .a, width: 360, height: 240, jpeg: try Scans.backWithStamp(),
+                               hardwareCropped: !pictureWasCut)
+        let picture = ScannedPage(index: 0, side: .b, width: 360, height: 240, jpeg: try Scans.picture(),
+                                  hardwareCropped: pictureWasCut)
+        var assembler = PrintAssembler(mode: .both)
+        _ = assembler.add(back)
+        let print = try #require(assembler.add(picture).first)
+        let analyzer = FakeAnalyzer()
+        let result = try await PrintPipeline(settings: .init(duplicates: .off, autoRotate: false), analyzer: analyzer)
+            .process(print)
+        let savedBack = try RGBImage.decode(try #require(result.back?.saved).jpeg)
+        let savedPicture = try RGBImage.decode(try #require(result.picture?.saved).jpeg)
+        #expect((savedBack.width == 360) == !pictureWasCut)
+        #expect((savedPicture.width == 360) == pictureWasCut)
+        #expect(analyzer.calls == ["readBack \(savedBack.width)x\(savedBack.height)"])
+    }
+
     /// End to end from scanner pages: the assembler pairs A and B, the pipeline processes the print.
     @Test func assembledPrintsGoThroughThePipeline() async throws {
         var assembler = PrintAssembler(mode: .both)

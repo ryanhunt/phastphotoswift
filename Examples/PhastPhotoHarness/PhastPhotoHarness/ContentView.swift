@@ -219,7 +219,7 @@ struct ContentView: View {
         } header: {
             Text("Scan")
         } footer: {
-            Text("ffscan's defaults (deskew, double-feed level 1). Load prints face up: side B is the picture. "
+            Text("Photo preset with deskew and double-feed level 3. Load prints face up, up to 15.5 inches long. "
                 + "The screen stays on while scanning and processing.")
         }
         .disabled(model.queryRunning != nil)
