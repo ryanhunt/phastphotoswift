@@ -10,7 +10,7 @@ This is one scanner and one successful switch. Matching by name explains the
 observations, but case folding, collision handling and address caching are untested.
 The [capture runbook](WINDOWS-WIFI-START-CAPTURE.md) covers passive Start tests.
 The middle run below deliberately replaced the paired host with permission.
-Keep traces, communities, device identifiers and actual client names local.
+Keep traces, custom communities, device identifiers and actual client names local.
 Frame numbers restart in each capture. Start timings are relative to the first
 announcement, not the physical press. Times are approximate.
 
@@ -49,10 +49,16 @@ Preserve bytes exactly. Do not infer a universal length, trim periods or invent
 padding. For initial hardware validation use a stable, unique 15-byte ASCII
 name such as `PhotoReceiver01` and reuse it verbatim in ClientName.
 
-The observed GET and SET used the same community, different from the repo's
-read default. Supply the authorized value privately at runtime. For local
-verification the owner can inspect the SNMP community field in setup frame 35.
-Never log it or put it in fixtures. SNMPv1 exposes it on the LAN.
+Use **`epson` (lowercase)** for FF-680W pairing GET, SET and readback.
+FastFoto used it in setup frame 35 for the pairing OID above and in the
+corresponding reads. The independent
+[epson2paperless pairing guide](https://github.com/mtheuma/epson2paperless#button-only-scanner-pairing)
+documents the same community and OID for both operations. This is a known
+pairing default for this model, not a guarantee for every Epson device.
+
+Pass `SNMP.defaultPairingCommunity` explicitly to the pairing client. Leave
+health reads on their existing `public` default. Allow a local override and
+keep it out of logs and fixtures. SNMPv1 sends the community in cleartext.
 
 ### Swift integration
 

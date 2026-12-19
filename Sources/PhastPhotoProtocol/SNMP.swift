@@ -111,6 +111,9 @@ public enum SNMP {
     public static let port: UInt16 = 161
     public static let version1 = 0
 
+    /// FF-680W FastFoto pairing GET/SET default. Keep health queries on their own community.
+    public static let defaultPairingCommunity = "epson"
+
     /// A v1 GetRequest or GetNextRequest for `oids` (values NULL).
     public static func request(_ kind: SNMPPDU.Kind, requestID: Int32, community: String = "public",
                                oids: [SNMPOID]) -> Data {
