@@ -135,18 +135,34 @@ struct TestFailure: Error {}
         #expect(await scanner.commands.suffix(2) == ["IMG ", "FIN "])  // the INVD poll, then FIN
     }
 
-    @Test func retriesWithoutBlockSize() async throws {
+    @Test func fastFotoRefusesOtherModelsBeforeSendingParameters() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.infoBody = Data("#ADFTYPEFEED#PRDh006DS-530".utf8) + Data([0, 0]) }
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
+            await #expect {
+                try await session.scan(ScanSettings(fastFotoColor: true)) { _ in }
+            } throws: { error in
+                guard case ScannerError.fastFotoRequiresFF680W = error else { return false }
+                return true
+            }
+        }
+        #expect(await scanner.commands == ["INFO", "FIN "])
+    }
+
+    @Test(arguments: [false, true])
+    func retriesWithoutBlockSize(fastFotoColor: Bool) async throws {
         let scanner = SimulatedScanner()
         await scanner.configure {
             $0.acceptsBlockSize = false
             $0.imageReplies = Self.onePrintDuplex(fakeScanJPEG(), fakeScanJPEG())
         }
+        let settings = ScanSettings(fastFotoColor: fastFotoColor)
         let summary = try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
-            try await session.scan(ScanSettings()) { _ in }
+            try await session.scan(settings) { _ in }
         }
         #expect(!summary.blockSizeAccepted)
         let blocks = await scanner.parameterBlocks
-        #expect(blocks == [ScanSettings().parameterBlock(), ScanSettings().parameterBlock(includingBlockSize: false)])
+        #expect(blocks == [settings.parameterBlock(), settings.parameterBlock(includingBlockSize: false)])
     }
 
     @Test func refusesToStartWhenFeederEmpty() async throws {
