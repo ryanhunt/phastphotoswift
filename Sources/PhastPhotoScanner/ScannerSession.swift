@@ -109,8 +109,7 @@ public actor ScannerSession {
         guard !isOpen else { return }
         try await transport.open()
         do {
-            let ack = try await transport.transfer([ESCI2.enterCommandMode], replyLength: 1)
-            guard ack == Data([ESCI2.acknowledge]) else { throw ScannerError.didNotEnterCommandMode }
+            try await enterControlMode()
             isOpen = true
             if requiredModel != .unchecked {
                 let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
@@ -141,6 +140,11 @@ public actor ScannerSession {
 
     // MARK: - Commands
 
+    private func enterControlMode() async throws {
+        let ack = try await transport.transfer([ESCI2.enterCommandMode], replyLength: 1)
+        guard ack == Data([ESCI2.acknowledge]) else { throw ScannerError.didNotEnterCommandMode }
+    }
+
     /// Send a command (and parameter block); returns the reply header and the whole body.
     ///
     /// One exchange (header and whole body) is on the wire at a time: concurrent callers queue. While a scan
@@ -160,6 +164,12 @@ public actor ScannerSession {
         defer { releaseWire() }
         if !allowDuringScan, isScanning { throw ScannerError.sessionBusy }  // a scan began while this waited
         guard isOpen else { throw ScannerError.notConnected }
+        return try await exchangeOnWire(command, parameters: parameters)
+    }
+
+    /// Caller holds the wire until the entire transaction finishes, including mode changes.
+    private func exchangeOnWire(_ command: ESCI2Command, parameters: Data = Data()) async throws
+        -> (header: ESCI2ReplyHeader, body: Data) {
         let request = command.requestHeader(parameterLength: parameters.count)
         let raw = try await transport.transfer(parameters.isEmpty ? [request] : [request, parameters],
                                                replyLength: ESCI2.replyHeaderLength)
@@ -208,7 +218,114 @@ public actor ScannerSession {
         return ScannerInfo(fields: try await query(.info))
     }
 
+    /// Typed feeder limits from the control session. Raw CAPA is also available via capabilities().
+    public func scannerCapabilities() async throws -> ScannerCapabilities {
+        let info = try await info()
+        return ScannerCapabilities(info: info, fields: try await capabilities())
+    }
+
     public func capabilities() async throws -> ESCI2Fields { try await query(.capabilities) }
+
+    /// Read lifetime sheet counts, roller wear and timers on an open FF-680W USB or Wi-Fi session.
+    /// No settings are written. Control mode is restored before queued commands run.
+    /// If recovery fails, the session closes. For lock-free Wi-Fi queries use ScannerHealthReader.
+    public func maintenanceReport() async throws -> ScannerHealth {
+        try await maintenance(change: nil)
+    }
+
+    /// Set the idle time before sleep. Returns the verified maintenance report.
+    @discardableResult
+    public func setSleepTimer(minutes: Int) async throws -> ScannerHealth {
+        try await maintenance(change: .sleep(minutes))
+    }
+
+    /// Set the idle time before power-off. Zero disables automatic power-off when offered.
+    @discardableResult
+    public func setPowerOffTimer(minutes: Int) async throws -> ScannerHealth {
+        try await maintenance(change: .powerOff(minutes))
+    }
+
+    /// Clear only the installed roller kit's usage after replacement. Pass the count the user
+    /// confirmed from `rollerKit?.used`. A different current count prevents the write.
+    /// This operation has only been tested with simulated scanners.
+    @discardableResult
+    public func resetRollerCounter(expectedCount: Int) async throws -> ScannerHealth {
+        try await maintenance(change: .resetRoller(expectedCount: expectedCount))
+    }
+
+    private func maintenance(change: MaintenanceChange?) async throws -> ScannerHealth {
+        guard !isScanning else { throw ScannerError.sessionBusy }
+        await acquireWire()
+        defer { releaseWire() }
+        guard isOpen else { throw ScannerError.notConnected }
+        guard !isScanning else { throw ScannerError.sessionBusy }
+        guard let delay = transport.maintenanceModeDelay else { throw ScannerError.maintenanceUnavailable }
+        try Task.checkCancellation()
+        let control: ScannerInfo
+        if let cachedInfo { control = cachedInfo }
+        else { control = ScannerInfo(fields: try await readOnWire(.info)) }
+        guard control.model == .ff680w else { throw ScannerError.maintenanceUnavailable }
+
+        func finishMode() async throws {
+            _ = try await readOnWire(.finish)
+            // A cancelled caller must still allow the scanner to finish switching modes.
+            if delay > .zero { await Task { try? await Task.sleep(for: delay) }.value }
+        }
+
+        let report: Result<ScannerHealth, Error>
+        do {
+            try await finishMode()
+            let ack = try await transport.transfer([ESCI2.enterMaintenanceMode], replyLength: 1)
+            if ack == Data([ESCI2.acknowledge]) {
+                do {
+                    report = .success(try await maintenanceOnWire(control: control, change: change))
+                } catch {
+                    report = .failure(error)
+                }
+                try await finishMode()
+            } else {
+                report = .failure(ScannerError.maintenanceUnavailable)
+            }
+            try await enterControlMode()
+        } catch {
+            isOpen = false
+            cachedInfo = nil
+            await transport.close()
+            throw error
+        }
+        try Task.checkCancellation()
+        return try report.get()
+    }
+
+    private func maintenanceOnWire(control: ScannerInfo, change: MaintenanceChange?) async throws -> ScannerHealth {
+        let info = try await readOnWire(.info)
+        let capabilities = try await readOnWire(.capabilities)
+        func readReport() async throws -> ScannerHealth {
+            let results = try await readOnWire(.results)
+            return ScannerHealth(control: control, maintenanceInfo: info, capabilities: capabilities, results: results)
+        }
+        let current = try await readReport()
+        guard let change, let block = try change.parameters(for: current) else { return current }
+        try Task.checkCancellation()
+        // Never replay a write after an uncertain result, particularly a counter reset.
+        let reply = try await exchangeOnWire(.parameters, parameters: block)
+        guard reply.header.command == ESCI2Command.parameters.rawValue, !reply.header.fields.contains("err"),
+              reply.header.fields["par"] == [[.word("OK  ")]] else {
+            throw ScannerMaintenanceError.rejected
+        }
+        let updated = try await readReport()
+        try change.verify(updated, after: current)
+        return updated
+    }
+
+    private func readOnWire(_ command: ESCI2Command) async throws -> ESCI2Fields {
+        let reply = try await exchangeOnWire(command)
+        guard reply.header.command == command.rawValue, !reply.header.fields.contains("err") else {
+            throw ScannerError.maintenanceUnavailable
+        }
+        return ESCI2Fields(parsing: reply.body)
+    }
+
     /// The scanner's `STAT`, with the reply header's `#nrd` (not ready) as well as the body's `#ERR`.
     public func status() async throws -> ScannerStatus {
         guard !isScanning else { throw ScannerError.sessionBusy }
@@ -232,7 +349,6 @@ public actor ScannerSession {
     public func scan(_ settings: ScanSettings, onPage: @Sendable (ScannedPage) async throws -> Void) async throws -> ScanSummary {
         guard isOpen else { throw ScannerError.notConnected }
         guard !isScanning else { throw ScannerError.sessionBusy }
-        try settings.validate()
         if let info = cachedInfo, !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
         var settings = settings
         if let limit = model?.maximumBlockSize, let size = settings.blockSize, size > limit { settings.blockSize = limit }
@@ -242,21 +358,34 @@ public actor ScannerSession {
         defer { endScan() }
 
         try checkAbort()
+        let limits: ScannerCapabilities?
+        if let info = cachedInfo, info.model != .ff680w {
+            let fields = ESCI2Fields(parsing: try await exchange(.capabilities).body)
+            let capabilities = ScannerCapabilities(info: info, fields: fields)
+            try capabilities.validate(settings)
+            limits = capabilities
+        } else {
+            try settings.validate()
+            limits = nil
+        }
+        try checkAbort()
         let status = Self.status(from: try await exchange(.status))
         guard status.isReady else { throw ScannerError.notReady(status) }
 
-        var reply = try await exchange(.parameters, parameters: settings.parameterBlock(includingBlockSize: true))
+        var reply = try await exchange(.parameters, parameters: settings.parameterBlock(for: limits, includingBlockSize: true))
         let blockSizeAccepted = settings.blockSize != nil && reply.header.parametersAccepted
         if !reply.header.parametersAccepted, settings.blockSize != nil {
             // firmware that rejects #BSZ: scan with 64 KB blocks
-            reply = try await exchange(.parameters, parameters: settings.parameterBlock(includingBlockSize: false))
+            reply = try await exchange(.parameters, parameters: settings.parameterBlock(for: limits, includingBlockSize: false))
         }
         guard reply.header.parametersAccepted else { throw ScannerError.settingsRejected(reply.header.fields) }
 
         try checkAbort()
         _ = try await exchange(.startTransfer)
         do {
-            let result = try await receivePages(duplex: settings.duplex, settings: settings, onPage: onPage)
+            let width = settings.acquisitionWidth(for: limits)
+            let result = try await receivePages(duplex: settings.duplex, hardwareCrop: settings.hardwareCrop,
+                                                acquisitionWidth: width, onPage: onPage)
             return ScanSummary(pageCount: result.delivered, blockSizeAccepted: blockSizeAccepted, stoppedEarly: result.stopped)
         } catch {
             _ = try? await exchange(.cancel)
@@ -317,7 +446,7 @@ public actor ScannerSession {
     /// Poll `IMG ` until the transfer is finished. Never stop while it returns empty replies: stopping early
     /// aborts the page, the print still ejects, and the scanner then reports a jam.
     private func receivePages(
-        duplex: Bool, settings: ScanSettings, onPage: @Sendable (ScannedPage) async throws -> Void
+        duplex: Bool, hardwareCrop: Bool, acquisitionWidth: Int, onPage: @Sendable (ScannedPage) async throws -> Void
     ) async throws -> (delivered: Int, stopped: Bool) {
         let clock = ContinuousClock()
         var index = 0
@@ -351,7 +480,7 @@ public actor ScannerSession {
                 let jpeg = try JPEGHeight.replacing(in: parts.removeValue(forKey: side) ?? Data(), with: height)
                 let page = ScannedPage(index: index, side: side, width: width, height: height, jpeg: jpeg,
                                        stats: stats.removeValue(forKey: side) ?? .init(),
-                                       hardwareCropped: settings.isCut(width: width))
+                                       hardwareCropped: hardwareCrop && width < acquisitionWidth)
                 try await onPage(page)
                 delivered += 1
                 let printComplete = side == .b || !duplex

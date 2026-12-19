@@ -198,7 +198,8 @@ actor PrintFolder {
 /// (and jam the scanner).
 enum ScanStamp {
     static func page(_ page: ScannedPage, provenance: ScanProvenance?, info: ScannerInfo?, includeSerial: Bool,
-                     mode: SideMode, now: Date = Date(), log: (String) -> Void = { print($0) }) -> ScannedPage {
+                     mode: SideMode, documents: Bool = false, now: Date = Date(),
+                     log: (String) -> Void = { print($0) }) -> ScannedPage {
         guard var provenance else { return page }
         if let info {
             provenance.model = info.productName ?? provenance.model
@@ -206,7 +207,11 @@ enum ScanStamp {
             if includeSerial { provenance.serialNumber = info.serialNumber }
         }
         provenance.scannedAt = now
-        provenance.side = mode.relabelled(page.side) == .b ? "picture" : "back"
+        if documents {
+            provenance.side = page.side == .a ? "front" : "back"
+        } else {
+            provenance.side = mode.relabelled(page.side) == .b ? "picture" : "back"
+        }
         do {
             return ScannedPage(index: page.index, side: page.side, width: page.width, height: page.height,
                                jpeg: try provenance.write(to: page.jpeg), stats: page.stats,
@@ -310,7 +315,7 @@ final class StackedSpool: Sendable {
             guard state.highestIndex >= 0 else { return }
             let s = state.spool
             state.spool = RawSpool(directory: s.directory, prefix: s.prefix, firstNumber: s.firstNumber + state.highestIndex + 1,
-                                   mode: s.mode, stamp: s.stamp)
+                                   mode: s.mode, stamp: s.stamp, frontSide: s.frontSide)
             state.highestIndex = -1
         }
     }

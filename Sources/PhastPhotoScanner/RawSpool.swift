@@ -22,8 +22,8 @@ public struct SpooledPage: Hashable, Sendable {
 /// than a file write (ports `save_raw`, `app.py:406-412`). Untouched scans also let crop and rotation bugs
 /// be reprocessed later. Without it a page stream buffers whole JPEGs (about 5.8 MB per 600 dpi side).
 ///
-/// File names are `<stamp>_<prefix>_<number>.jpg` (side B or the picture) or `..._<number>_back.jpg`
-/// (side A). The stamp makes names unique even with a fixed prefix.
+/// File names are `<stamp>_<prefix>_<number>.jpg` (the front or picture) or `..._<number>_back.jpg`.
+/// The stamp makes names unique even with a fixed prefix.
 public struct RawSpool: Sendable {
     public let directory: URL
     public let prefix: String
@@ -31,16 +31,20 @@ public struct RawSpool: Sendable {
     public let firstNumber: Int
     public let mode: SideMode
     public let stamp: String
+    public let frontSide: ScanSide
 
     /// - Parameters:
     ///   - stamp: file name prefix; defaults to the current time as `yyyyMMdd-HHmmss`.
     ///   - mode: the side mode; fast mode relabels A as B before naming (`app.py:639-641`).
-    public init(directory: URL, prefix: String = "scan", firstNumber: Int = 1, mode: SideMode = .picture, stamp: String? = nil) {
+    ///   - frontSide: the side to name without `_back`, after any relabelling. Use `.a` with `.both` for documents.
+    public init(directory: URL, prefix: String = "scan", firstNumber: Int = 1, mode: SideMode = .picture,
+                stamp: String? = nil, frontSide: ScanSide = .b) {
         self.directory = directory
         self.prefix = prefix
         self.firstNumber = firstNumber
         self.mode = mode
         self.stamp = stamp ?? Self.timestamp()
+        self.frontSide = frontSide
     }
 
     /// `app.py:page_name`: `prefix_007.jpg`, `prefix_007_back.jpg`.
@@ -58,7 +62,7 @@ public struct RawSpool: Sendable {
     /// Write one page. Creates the directory; never overwrites an existing file.
     public func write(_ page: ScannedPage) throws -> SpooledPage {
         let side = mode.relabelled(page.side)
-        let name = Self.pageName(prefix: prefix, number: firstNumber + page.index, side: side)
+        let name = Self.pageName(prefix: prefix, number: firstNumber + page.index, side: side == frontSide ? .b : .a)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var url = directory.appending(path: "\(stamp)_\(name)")
         var attempt = 1

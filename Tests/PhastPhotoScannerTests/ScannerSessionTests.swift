@@ -33,7 +33,7 @@ struct TestFailure: Error {}
         try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session async throws in
             #expect(try await session.info().productName == "FF-680W")
             #expect(try await session.status().isFeederEmpty)
-            #expect(try await session.capabilities()["COL"] == [[.word("C024"), .word("M008")]])
+            #expect(try await session.capabilities()["COL"] == [[.word("C024"), .word("M008"), .word("R008"), .word("G008"), .word("B008")]])
         }
         #expect(await scanner.commands == ["INFO", "STAT", "CAPA", "FIN "])
         #expect(await scanner.closed)

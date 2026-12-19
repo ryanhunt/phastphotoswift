@@ -1,6 +1,6 @@
 import Foundation
 
-/// The scanner's health and identity values from SNMP (docs/PLAN.md, phase 11): firmware, roller kit wear, clock,
+/// The scanner's health and identity values from SNMP or USB maintenance mode: firmware, roller kit wear, clock,
 /// uptime and network details. Every field is optional, so an app shows what the scanner gave.
 ///
 /// Only values whose meaning is established get a named field: the counters and timers were matched against Epson
@@ -8,6 +8,8 @@ import Foundation
 /// are kept in ``unlabelled``.
 public struct ScannerHealth: Hashable, Sendable {
     public struct Firmware: Hashable, Sendable {
+        /// Device revision from ESC/I-2 control INFO (`#PRV`), such as `18.60.SP14P2`.
+        public var device: String?
         /// `Main FW`, such as `SP14P2`.
         public var main: String?
         /// `Network FW`, such as `18.60`.
@@ -27,6 +29,8 @@ public struct ScannerHealth: Hashable, Sendable {
         public var used: Int?
         /// The scanner's life limit, in the same unit (200,000 for the FF-680W roller kit, as Epson publishes).
         public var life: Int?
+        /// The scanner's near-end warning threshold in sheets, if reported.
+        public var warningAt: Int?
 
         /// Share of the life left, 0...1; nil without both numbers.
         public var remainingFraction: Double? {
@@ -59,6 +63,8 @@ public struct ScannerHealth: Hashable, Sendable {
     public struct PowerTimers: Hashable, Sendable {
         /// Minutes idle before the scanner sleeps.
         public var sleepMinutes: Int?
+        /// Allowed idle minutes from the maintenance report, when advertised.
+        public var sleepRange: ClosedRange<Int>?
         /// Minutes idle before it switches off; 0 means never ("Off").
         public var powerOffMinutes: Int?
         /// The power-off choices the scanner offers (0 = Off), in its order.
@@ -74,6 +80,8 @@ public struct ScannerHealth: Hashable, Sendable {
     }
 
     public var firmware: Firmware?
+    /// Populated only for ESC/I-2 maintenance reads over USB or Wi-Fi.
+    public internal(set) var maintenance: Maintenance?
     /// Serial number. Personal data: don't log or publish it.
     public var serialNumber: String?
     public var consumables: [Consumable] = []
@@ -84,7 +92,7 @@ public struct ScannerHealth: Hashable, Sendable {
     public var network: NetworkDetails?
     public var counts: ScanCounts?
     public var power: PowerTimers?
-    /// Integer values whose meaning is not established yet, keyed by OID: counter columns 7 and 8 (always equal to
+    /// Other integer values, keyed by maintenance token or SNMP OID: counter columns 7 and 8 (always equal to
     /// ``ScanCounts/feederSheets`` so far), the tables' index and flag columns, and other power settings.
     public var unlabelled: [String: Int] = [:]
 
@@ -218,6 +226,7 @@ extension ScannerHealth {
     public func displayFields(showIdentifiers: Bool = false) -> [(key: String, value: String)] {
         func shown(_ v: String) -> String { showIdentifiers ? v : "[redacted]" }
         var out: [(key: String, value: String)] = []
+        if let device = firmware?.device { out.append(("Firmware (device)", device)) }
         if let main = firmware?.main { out.append(("Firmware (main)", main)) }
         if let network = firmware?.network { out.append(("Firmware (network)", network)) }
         if let package = firmware?.package { out.append(("Firmware package", package)) }
@@ -228,6 +237,7 @@ extension ScannerHealth {
             if let left = part.remainingFraction { text += String(format: " (%.0f%% left)", left * 100) }
             if part.isDue { text += ", due for replacement" }
             out.append((name, text))
+            if let warningAt = part.warningAt { out.append((name + " warning", "\(warningAt) sheets")) }
         }
         if let clock { out.append(("Scanner clock", ISO8601DateFormatter().string(from: clock))) }
         if let uptime {
@@ -248,7 +258,10 @@ extension ScannerHealth {
             if let v = p.sleepMinutes { out.append(("Sleep timer", "\(v) min")) }
             if let v = p.powerOffMinutes { out.append(("Power-off timer", v == 0 ? "off" : "\(v) min")) }
         }
-        for key in unlabelled.keys.sorted(by: { (SNMPOID(parsing: $0) ?? "0.0") < (SNMPOID(parsing: $1) ?? "0.0") }) {
+        for key in unlabelled.keys.sorted(by: {
+            guard let a = SNMPOID(parsing: $0), let b = SNMPOID(parsing: $1) else { return $0 < $1 }
+            return a < b
+        }) {
             out.append(("Unlabelled \(key)", String(unlabelled[key]!)))
         }
         return out

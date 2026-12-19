@@ -49,7 +49,8 @@ let package = Package(
 // Reuse the portable session and scan loop without Apple's transport frameworks.
 if let scanner = package.targets.first(where: { $0.name == "PhastPhotoScanner" }) {
     scanner.dependencies = ["PhastPhotoProtocol"]
-    scanner.exclude = ["DriverKitPipes.swift", "NetworkTransport.swift", "ScannerDiscovery.swift",
+    scanner.exclude = ["DriverKitPipes.swift", "NetworkTransport.swift", "WiFiScanButton.swift", "WiFiStartRegistration.swift",
+                       "ScannerDiscovery.swift",
                        "ScannerHealthReader.swift", "SubnetProbe.swift", "TransportChoice.swift",
                        "USBTransport.swift", "ScannerWatch.swift", "PrintAssembler.swift", "RawSpool.swift"]
 }

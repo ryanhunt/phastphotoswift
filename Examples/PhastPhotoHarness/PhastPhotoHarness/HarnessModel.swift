@@ -257,7 +257,7 @@ final class HarnessModel {
         return settings
     }
 
-    /// A scan of the loaded stack with ffscan's defaults (deskew, double-feed level 1) at the chosen
+    /// A scan of the loaded stack with the photo preset (deskew, double-feed level 3) at the chosen
     /// resolution and side mode. Each side is written to Documents/Raw/<stamp> inside the scan loop and
     /// processed on another task.
     func startScan() {

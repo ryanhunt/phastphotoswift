@@ -7,13 +7,14 @@ the computer, by recording what Epson's own software does on Windows, and then c
 **Result (11 Dec 2026):** runs 0, 3, 5 and 6 were done over USB, and the answer is outcome C in section 9: Start
 sends `01 01 00 00 00 00 00 00` on `0x83` with nothing sent first. The findings are in [PROTOCOL.md](PROTOCOL.md)
 (USB, "What Epson's software does on Windows") and [PLAN.md](PLAN.md) 13.1. Still open: Stop during a scan
-(run 5 with a taller stack) and Wi-Fi (run 8). Two practical notes from that day: the scanner's root hub can
+(run 5 with a taller stack). For Wi-Fi see [the Windows results](WIFI-START-MAC-HANDOFF.md).
+Two practical notes from that day: the scanner's root hub can
 change after a restart of Windows, and the USBPcap UAC prompt must be accepted within about 30 s or tshark gives
 up, so start captures from an administrator terminal.
 
-It is written so that a person, or a Claude Code session on the Windows PC with a person at the scanner, can follow
-it step by step. Nothing here needs Swift or a build: on Windows, only this file applies. Expect about two hours,
-most of it installing software.
+It is written so that a person, or an agent session on the Windows PC with a person at the scanner, can follow
+it step by step. Nothing here needs Swift or a build. Expect about two hours for the USB runs, most of it
+installing software. For the Wi-Fi Start button alone, follow the [Wi-Fi capture runbook](WINDOWS-WIFI-START-CAPTURE.md).
 
 ## 1. Why this is needed
 
@@ -345,31 +346,10 @@ Windows' part from Epson's.
 
 ### Run 8: over Wi-Fi (Q7)
 
-1. Unplug the USB cable. In FastFoto, **Settings → Scanner Settings → Change**, and choose the scanner on the
-   network. Find its IPv4 address (Epson Scan 2 Utility, the router, or `arp -a` once FastFoto has connected).
-2. Check that Start opens FastFoto over Wi-Fi, as in 3.2 step 4. Close FastFoto.
-3. Capture on the PC's network adapter, only the scanner's traffic, for 180 s: 60 s idle, then the press script.
+Follow the [Wi-Fi Start capture runbook](WINDOWS-WIFI-START-CAPTURE.md). It records a Start press with the
+existing pairing and explains what a Windows PC can see when another computer is the destination.
 
-   ```powershell
-   & $ts -D                                                          # find the Wi-Fi or Ethernet adapter
-   # Put the scanner's address in place of 192.0.2.10.
-   & $ts -i <number> -f 'host 192.0.2.10' -a duration:180 -w captures\run8-wifi.pcapng
-   ```
-
-4. Export a summary:
-
-   ```powershell
-   & $ts -r captures\run8-wifi.pcapng -q -z conv,tcp -z conv,udp | Set-Content captures\run8-conversations.txt
-   & $ts -r captures\run8-wifi.pcapng -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' -T fields `
-       -e frame.time_epoch -e ip.src -e tcp.srcport -e ip.dst -e tcp.dstport | Set-Content captures\run8-connects.tsv
-   & $ts -r captures\run8-wifi.pcapng -T fields -e frame.time_epoch -e ip.src -e ip.dst -e frame.protocols `
-       -e tcp.dstport -e udp.dstport -e data.data -e tcp.payload | Set-Content captures\run8-packets.tsv
-   ```
-
-5. Note who opened each connection (the scanner or the PC), on which ports, and what happened within 2 s of each
-   press. Known ports: 1865 is the "IS" protocol (PROTOCOL.md), 161 is SNMP, 5353 is Bonjour.
-
-Afterwards: put the sleep timer back, plug USB back in if you use it, and restart any service you stopped.
+After the USB runs, put the sleep timer back, plug USB back in if you use it, and restart any service you stopped.
 
 ## 7. What to look for
 
@@ -438,4 +418,5 @@ Then, on the Mac:
 - Before each run, tell the person the run's steps and the press script, start the capture, and say when it is
   recording. Wait until it has stopped before exporting.
 - Never commit, attach or upload anything in `captures\`. Ask before pushing a branch.
-- The Swift commands in CLAUDE.md need the Mac. On Windows, only this file applies.
+- The Swift commands in CLAUDE.md need the Mac. For Wi-Fi capture on Windows, use the
+  [Wi-Fi Start runbook](WINDOWS-WIFI-START-CAPTURE.md).

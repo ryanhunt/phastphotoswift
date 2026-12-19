@@ -1,5 +1,10 @@
 # FF-680W Wi-Fi Start handoff to macOS
 
+**Mac update.** The [standalone Mac receiver](#standalone-mac-receiver) completed a duplex batch
+from one physical press without receiving NetScan multicast. See the
+[current commands](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi). The Windows instructions below
+record the original investigation.
+
 **Windows verified a physical Start press through to a decoded JPEG and ScanEnd.**
 The missing step after discovery was job control on TCP 1865. On the Mac,
 first establish whether the scanner's multicast reaches the process. Then
@@ -118,6 +123,76 @@ For a Mac regression test, mock both short connections and verify the order
 relative to the SOAP replies. Cover fragmented packets, bad reply type or
 length, lock refusal, duplicate PushScan, missing ScanEnd and cancellation.
 Keep machine-specific logs, packet files and scans outside Git.
+
+## Mac follow-up after integrating the Windows job sequence
+
+On 19 December 2026 (macOS 27.2.1), a loopback replay with a simulated scanner exercised
+the Mac CLI from the pairing GET through ScanEnd. It used an unprivileged SNMP test port.
+Three announcements yielded one burst of three replies from one ephemeral port. The two
+short locks ended before their respective OK responses. A third lock covered three
+synthetic duplex sheets, saved as six distinct files.
+
+For a physical press with the Windows receiver stopped, both the Swift listener and an
+independent BSD socket joined the NetScan group on the Mac's scanner-facing Wi-Fi interface.
+A local TTL-zero multicast test had reached both receivers. The actual press flashed blue,
+then lit the orange warning and briefly flashed Wi-Fi. Neither process received a UDP
+datagram from the scanner. No TCP callback arrived or acquisition began. The Mac firewall
+was off, the pairing GET still succeeded and a subsequent TCP 1865 status check reported
+ready. This run left the existing pairing in place.
+
+For a second press the Swift receiver remained armed. A simultaneous non-promiscuous
+`tcpdump` on the scanner-facing Wi-Fi interface captured zero packets matching
+`udp dst port 2968 and dst host 239.255.255.253`. The lights again went blue, then orange.
+The listener received nothing and the pairing GET still worked. Neither attempt reached
+job control.
+
+On a third press, a simultaneous passive Windows Wi-Fi capture saw three scanner
+`02 06` announcements spanning about 307 ms. Neither Mac receiver saw one. The PC
+then sent a 16-byte test message to the Mac by unicast and three copies to the
+NetScan multicast group. The Mac received and acknowledged unicast. Both Mac
+receivers missed all three multicast copies. This reproduces the delivery problem
+independently of Epson's protocol. The exact point of loss is still unknown.
+The [passive Mac command](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi)
+checks delivery independently of the pairing and job exchanges.
+
+### Isolating job control from multicast delivery
+
+For a hardware check only, the PC forwarded the current 16-bit transaction counter
+over unicast after observing a real Start press. A private diagnostic build on the
+Mac inserted the counter into a synthetic announcement matching the captured format
+and fed it through the normal parser. The Mac read the existing pairing, advertised
+itself, served TCP callbacks and acquired the images. The PC handled no job commands
+or images. At this stage the standard Mac command still required direct multicast reception.
+
+The first attempt reached JobList, then the listener exited with connection refused.
+On the next press, tracing confirmed that the third UDP send returned
+`ECONNREFUSED` after the scanner had opened its first TCP connection. Ending only
+the redundant UDP retries let the Mac complete JOBW, JOBR, a 300 dpi duplex scan
+and ScanEnd. ImageIO decoded both JPEGs. Keep first-send failures visible.
+
+A further single press with two sheets in the feeder completed one JobList and
+PushScan sequence, one acquisition and one ScanEnd. Both sheets fed. The Mac
+wrote four distinct document JPEGs and ImageIO decoded each front and back.
+The third UDP reply was again refused. The two hardware runs verify the Mac
+workflow from the discovery response onwards. Direct scanner-to-Mac multicast
+remains unresolved on this Wi-Fi network.
+
+### Standalone Mac receiver
+
+The Mac missed NetScan announcements on both 6 GHz and 2.4 GHz. Enabling multicast-to-unicast
+on the 2.4 GHz network did not restore them. Independent listeners received remote mDNS traffic
+but saw neither NetScan nor SSDP during the observation period. This narrows the failure to
+delivery before application parsing. It does not distinguish access point forwarding from
+receive filtering on the Mac.
+
+The FF-680W exposed its temporary UDP 2968 listener through a [read-only SNMP
+query](PROTOCOL.md#wi-fi-start-ff-680w). That lets the Mac time its unicast discovery replies.
+In a hardware check, the scanner ignored a wrong transaction ID and accepted the matching one
+during the same press. The ordinary Mac CLI then scanned one duplex sheet without a saved hint.
+After a fresh launch with the saved hint, one Start press fed two sheets, completed one JobList,
+one PushScan and one ScanEnd, and saved four distinct JPEGs. ImageIO decoded all six sides across
+the two jobs. Both runs used the direct fallback on 2.4 GHz, with no PC relay or pairing change.
+Recovery across multiple windows of IDs is covered by unit tests.
 
 ## Original Mac observations and request to Windows
 

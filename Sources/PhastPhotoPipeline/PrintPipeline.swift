@@ -150,9 +150,9 @@ public struct PrintPipeline: Sendable {
 
     /// Process a print from ``PrintAssembler``.
     public func process(_ print: AssembledPrint) async throws -> ProcessedPrint {
-        let hardwareCropped = print.picture?.hardwareCropped ?? print.back?.hardwareCropped ?? false
         return try await process(index: print.index, mode: print.mode, picture: print.picture?.jpeg,
-                                 back: print.back?.jpeg, hardwareCropped: hardwareCropped)
+                                 back: print.back?.jpeg, pictureHardwareCropped: print.picture?.hardwareCropped ?? false,
+                                 backHardwareCropped: print.back?.hardwareCropped ?? false)
     }
 
     /// Process a print given as JPEG data, as the scanner sent it (backing included).
@@ -163,6 +163,12 @@ public struct PrintPipeline: Sendable {
     ///     skip software crop.
     public func process(index: Int, mode: SideMode, picture: Data?, back: Data?,
                         hardwareCropped: Bool = false) async throws -> ProcessedPrint {
+        try await process(index: index, mode: mode, picture: picture, back: back,
+                          pictureHardwareCropped: hardwareCropped, backHardwareCropped: hardwareCropped)
+    }
+
+    private func process(index: Int, mode: SideMode, picture: Data?, back: Data?,
+                         pictureHardwareCropped: Bool, backHardwareCropped: Bool) async throws -> ProcessedPrint {
         var result = ProcessedPrint(index: index, backText: "", back: nil, picture: nil, warnings: [])
         let sides = BackPolicy.Sides(mode)
 
@@ -172,7 +178,7 @@ public struct PrintPipeline: Sendable {
         var backReadFailed = false
         if let back, mode != .back {
             let decoded = try RGBImage.decode(back)
-            let crop = hardwareCropped ? decoded : AutoCrop.crop(decoded).image
+            let crop = backHardwareCropped ? decoded : AutoCrop.crop(decoded).image
             backCrop = crop
             do {
                 result.backText = try await BackPolicy.readBack(ink: InkFraction.of(crop)) {
@@ -186,11 +192,11 @@ public struct PrintPipeline: Sendable {
 
         // 2. Side filter; then each kept side in scan order.
         if let back, mode.keeps(.a) {
-            result.back = try await processBack(back, crop: backCrop, hardwareCropped: hardwareCropped, sides: sides,
+            result.back = try await processBack(back, crop: backCrop, hardwareCropped: backHardwareCropped, sides: sides,
                                                 backText: result.backText, backReadFailed: backReadFailed)
         }
         if let picture, mode.keeps(.b) {
-            result.picture = try await processPicture(picture, hardwareCropped: hardwareCropped, sides: sides,
+            result.picture = try await processPicture(picture, hardwareCropped: pictureHardwareCropped, sides: sides,
                                                       backText: result.backText, warnings: &result.warnings)
         }
         return result

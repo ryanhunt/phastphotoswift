@@ -95,6 +95,7 @@ public actor USBTransport: ScannerTransport {
 
     /// Over USB a poll costs about 3 ms; long naps add seconds per side.
     public nonisolated let pollInterval: Duration = .milliseconds(5)
+    public nonisolated let maintenanceModeDelay: Duration? = .zero
     /// Longest wait for any one transfer.
     public nonisolated let timeout: Duration
     /// How long to wait after a device reset before claiming the interface again (upstream `time.sleep(2)`).
@@ -290,14 +291,14 @@ public actor USBTransport: ScannerTransport {
         try await pipes.reclaim()
     }
 
-    /// The scanner's Start and Stop buttons, as they are pressed, until the stream's consumer stops or the transport
-    /// closes (the stream then ends without an error). macOS only: on iPadOS the stream fails at once with
+    /// Decoded reports until the stream's consumer stops or the transport closes (then it ends without an error).
+    /// macOS only: on iPadOS the stream fails at once with
     /// ``buttonUnsupportedMessage``. ``open()`` first; nothing is sent to the scanner, and scans and queries on
     /// this transport go on beside it. The interface stays claimed while you listen, so Epson's own software
     /// cannot use the scanner on USB.
     ///
-    /// **Not confirmed on hardware** (see ``ScanButtonEvent``; one run saw no packets): run `phastphoto --usb button`
-    /// and press the buttons before relying on it. A press while the scanner sleeps may only wake it.
+    /// The FF-680W Start report was verified on macOS with one- and two-sheet duplex scans.
+    /// A press while the scanner sleeps may only wake it.
     public nonisolated func scanButtonEvents() -> AsyncThrowingStream<ScanButtonEvent, Error> {
         let packets = scanButtonPackets()
         return AsyncThrowingStream { continuation in
@@ -310,6 +311,18 @@ public actor USBTransport: ScannerTransport {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Wait for one FF-680W Start report on an open macOS USB transport without sending any scan commands.
+    /// Use one button listener at a time. Cancelling this task ends the wait.
+    public func waitForStart() async throws {
+        guard let pipes else { throw ScannerError.notConnected }
+        while true {
+            try Task.checkCancellation()
+            let packet = try await pipes.readButton()
+            try Task.checkCancellation()
+            if ScanButtonEvent(packet: packet) == .start { return }
         }
     }
 
@@ -535,8 +548,6 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     }
 
     func readButton() async throws -> Data {
-        // More room than the 8 bytes expected: a read shorter than what arrives overruns and stalls the pipe.
-        let capacity = 64
         let request = try await onQueue { () throws -> ButtonRequest in
             guard let interface = self.interface else { throw ScannerError.notConnected }
             if self.buttonPipe == nil {
@@ -549,7 +560,11 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
                     throw ScannerError.connectionFailed("The scanner's button endpoint is missing: \(error.localizedDescription)")
                 }
             }
-            guard let pipe = self.buttonPipe, let buffer = try? interface.ioData(withCapacity: capacity) else {
+            guard let pipe = self.buttonPipe else { throw ScannerError.notConnected }
+            // Request one full packet. Start fills the FF-680W's 8-byte endpoint packet, so it cannot
+            // terminate a longer read as a short packet (USB 3.2, 4.4.7.1).
+            let packetSize = Int(UInt16(littleEndian: pipe.descriptors.pointee.descriptor.wMaxPacketSize) & 0x07ff)
+            guard packetSize > 0, let buffer = try? interface.ioData(withCapacity: packetSize) else {
                 throw ScannerError.connectionFailed("Couldn't allocate a USB buffer.")
             }
             return ButtonRequest(pipe: pipe, buffer: buffer)
@@ -569,7 +584,8 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
                                 let error = NSError(domain: "IOUSBHost", code: Int(Int32(bitPattern: UInt32(truncatingIfNeeded: status))))
                                 return continuation.resume(throwing: Self.mapped(error))
                             }
-                            continuation.resume(returning: Data(bytes: request.buffer.bytes, count: min(received, capacity)))
+                            let count = min(received, request.buffer.length)
+                            continuation.resume(returning: Data(bytes: request.buffer.bytes, count: count))
                         }
                     } catch {
                         continuation.resume(throwing: Self.mapped(error))

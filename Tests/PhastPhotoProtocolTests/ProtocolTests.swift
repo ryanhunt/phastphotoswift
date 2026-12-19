@@ -13,6 +13,8 @@ import Testing
         #expect(ScanButtonEvent(packet: Data([2, 0, 0, 0, 0, 0, 0, 0])) == .stop)
         #expect(ScanButtonEvent(packet: Data([3, 0, 0, 0, 0, 0, 0, 0])) == .unknown(Data([3, 0, 0, 0, 0, 0, 0, 0])))
         #expect(ScanButtonEvent(packet: Data([1, 1])) == .unknown(Data([1, 1])))  // not a whole packet
+        let otherReport = Data([1, 2, 0, 0, 0, 0, 0, 0])
+        #expect(ScanButtonEvent(packet: otherReport) == .unknown(otherReport))
         #expect(ScanButtonEvent(packet: Data()) == .unknown(Data()))
     }
 
@@ -130,6 +132,17 @@ import Testing
         #expect(ScanSettings(duplex: false, hardwareCrop: false).feederFlags == "PEDT")
     }
 
+    @Test func documentDefaultsUseDuplexCropAndDeskew() throws {
+        let settings = ScanSettings.documentDefaults
+        try settings.validate()
+        #expect(settings.resolution == 300)
+        #expect(settings.colorMode == .color)
+        #expect(settings.duplex)
+        #expect(settings.hardwareDeskew)
+        #expect(settings.hardwareCrop)
+        #expect(settings.feederFlags == "DPLXSKEWCRP PEDTDFL1")
+    }
+
     @Test func acquisitionWidthIsClamped() {
         #expect(ScanSettings.acquisitionWidth(widthInches: 8.5, resolution: 600) == 5100)
         #expect(ScanSettings.acquisitionWidth(widthInches: 8.5, resolution: 300) == 2550)
@@ -138,7 +151,7 @@ import Testing
         #expect(ScanSettings.acquisitionWidth(widthInches: 1, resolution: 300) == 600)
     }
 
-    /// Firmware 18.60 cuts the width at 300 dpi but not at 600 (29 Nov 2026): a full-width page still has backing.
+    /// With a 36-inch request, firmware 18.60 cuts the width at 300 dpi but not at 600: a full-width page still has backing.
     @Test func onlyNarrowerPagesCountAsCut() {
         let at300 = ScanSettings(resolution: 300), at600 = ScanSettings(resolution: 600)
         #expect(at300.isCut(width: 1822) && at600.isCut(width: 3551))  // 6x4 prints, cut

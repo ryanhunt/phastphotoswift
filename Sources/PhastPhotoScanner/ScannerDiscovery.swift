@@ -2,6 +2,21 @@ import Foundation
 import Network
 import PhastPhotoProtocol
 
+/// Save locally to recognise a user's selection. This is a device identifier, not a reservation.
+public struct RememberedScanner: Codable, Hashable, Sendable {
+    public let name: String
+    public let model: String?
+    public let uuid: String?
+
+    /// Prefer the Bonjour UUID across renames and address changes. Never fall back to
+    /// the name when a previously advertised UUID is missing or different.
+    public func matches(_ scanner: DiscoveredScanner) -> Bool {
+        guard model == scanner.model else { return false }
+        if let uuid { return uuid == scanner.remembered.uuid }
+        return name == scanner.name
+    }
+}
+
 /// A scanner advertising Bonjour `_scanner._tcp` (the FF-680W announces itself as "EPSON FF-680W", port 1865;
 /// SANE's epsonds backend finds the other ESC/I-2 models the same way).
 public struct DiscoveredScanner: Hashable, Sendable {
@@ -30,8 +45,53 @@ public struct DiscoveredScanner: Hashable, Sendable {
     /// The listed ESC/I-2 model this is, from ``model``; `nil` for any other scanner.
     public var knownModel: ScannerModel? { model.flatMap(ScannerModel.named) }
     /// `scannerAvailable` from the TXT record, if present.
-    public var isAvailable: Bool? { txtRecord["scannerAvailable"].map { $0 == "1" } }
+    public var isAvailable: Bool? {
+        switch txtRecord["scannerAvailable"] {
+        case "1": true
+        case "0": false
+        default: nil
+        }
+    }
     public var isEpson: Bool { name.uppercased().contains("EPSON") }
+
+    /// Keep this in app storage if the user wants the same scanner next time.
+    public var remembered: RememberedScanner {
+        let id = txtRecord.first { $0.key.lowercased() == "uuid" }?.value
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return RememberedScanner(name: name, model: model, uuid: id == "" ? nil : id)
+    }
+
+    /// A fresh lock check. No registration, lock request or feeder command.
+    public func readAvailability(timeout: Duration = .seconds(5)) async throws -> ScannerHello.Availability {
+        try await NetworkTransport(endpoint: endpoint, timeout: timeout).readAvailability()
+    }
+
+    /// Read firmware and counts without a scan lock by default. Maintenance mode takes a
+    /// short lock and includes the FF-680W roller warning threshold. Timeout applies to SNMP.
+    public func readHealth(community: String = "public", timeout: Duration = .seconds(2),
+                           viaMaintenance: Bool = false) async throws -> ScannerHealth {
+        if viaMaintenance {
+            return try await ScannerConnection.Route.bonjour(self).readHealth(viaMaintenance: true)
+        }
+        return try await ScannerHealthReader(scanner: self, community: community, timeout: timeout).read()
+    }
+
+    /// Read the FF-680W's Wi-Fi Start destination without registering this app.
+    public func startDestination() async throws -> String? {
+        guard knownModel == .ff680w else { throw ScannerError.unsupportedModel(model) }
+        return try await WiFiScanButton(endpoint: endpoint).startDestination()
+    }
+
+    /// Register this receiver on the FF-680W. To replace a different destination, pass
+    /// the exact previous name shown to the user. The returned listener uses the verified name.
+    @discardableResult
+    public func claim(as receiver: String = WiFiScanButton.localReceiverName,
+                      replacing previous: String? = nil) async throws -> WiFiScanButton {
+        guard knownModel == .ff680w else { throw ScannerError.unsupportedModel(model) }
+        let button = WiFiScanButton(endpoint: endpoint, receiverName: receiver)
+        try await button.claim(replacing: previous)
+        return button
+    }
 }
 
 /// Why browsing could not start or continue.
@@ -127,10 +187,17 @@ public enum ScannerDiscovery {
     /// The first scanner found (a listed ESC/I-2 model unless `filter` says otherwise), or `nil` if none appears
     /// within `timeout`.
     public static func firstScanner(timeout: Duration = .seconds(3), filter: ModelFilter = .supported) async throws -> DiscoveredScanner? {
+        try await locate(remembered: nil, timeout: timeout, filter: filter)
+    }
+
+    /// Look for the selected scanner, even when busy. Returns nil if it is missing.
+    /// Pass nil to take the first matching model when there is no saved selection.
+    public static func locate(remembered: RememberedScanner?, timeout: Duration = .seconds(3),
+                              filter: ModelFilter = .supported) async throws -> DiscoveredScanner? {
         try await withThrowingTaskGroup(of: DiscoveredScanner?.self) { group in
             group.addTask {
                 for try await list in scanners(filter: filter) {
-                    if let first = list.first { return first }
+                    if let first = list.first(where: { remembered?.matches($0) ?? true }) { return first }
                 }
                 return nil
             }
