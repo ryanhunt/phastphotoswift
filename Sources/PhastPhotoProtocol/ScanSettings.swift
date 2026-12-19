@@ -86,7 +86,12 @@ public struct ScanSettings: Hashable, Sendable {
     public static let cropMarginRange = -20...20
     /// JPEG quality, 1–100.
     public var jpegQuality: Int
+    /// Gamma used when ``fastFotoColor`` is off.
     public var gamma: Gamma
+    /// Use the FF-680W colour settings captured from Windows FastFoto on both sides. This selects
+    /// gamma 1.0 and the captured RGB tables and matrix without changing the stored ``gamma``.
+    /// Requires RGB. This does not apply software enhancements or assign an ICC profile.
+    public var fastFotoColor: Bool
     public private(set) var profile: Profile?
     private var lengthOverride: Double?
     /// The profile length follows changes to resolution until an explicit length is set.
@@ -112,7 +117,8 @@ public struct ScanSettings: Hashable, Sendable {
         widthInches: Double = 8.5,
         blockSize: Int? = ScanSettings.defaultBlockSize,
         hardwareCrop: Bool = true,
-        cropMargin: Int? = nil
+        cropMargin: Int? = nil,
+        fastFotoColor: Bool = false
     ) {
         self.resolution = resolution
         self.colorMode = colorMode
@@ -122,6 +128,7 @@ public struct ScanSettings: Hashable, Sendable {
         self.jpegQuality = jpegQuality
         self.gamma = gamma
         self.lengthOverride = maximumLengthInches
+        self.fastFotoColor = fastFotoColor
         self.widthInches = widthInches
         self.blockSize = blockSize
         self.hardwareCrop = hardwareCrop
@@ -139,6 +146,7 @@ public struct ScanSettings: Hashable, Sendable {
 
     public enum ValidationError: Error, Hashable, Sendable, CustomStringConvertible {
         case unsupportedSetting(String)
+        case fastFotoRequiresRGB
         case unsupportedResolution(Int)
         case jpegQualityOutOfRange(Int)
         case lengthOutOfRange(Double)
@@ -151,6 +159,7 @@ public struct ScanSettings: Hashable, Sendable {
         public var description: String {
             switch self {
             case .unsupportedSetting(let name): "scanner does not advertise the requested setting (\(name))"
+            case .fastFotoRequiresRGB: "FastFoto colour requires an RGB scan"
             case .unsupportedResolution(let dpi): "unsupported resolution \(dpi) dpi"
             case .jpegQualityOutOfRange(let q): "JPEG quality \(q) is outside 1–100"
             case .lengthOutOfRange(let l): "maximum length \(l) in is outside 2–240"
@@ -165,6 +174,7 @@ public struct ScanSettings: Hashable, Sendable {
     }
 
     package func validateWireValues() throws {
+        if fastFotoColor && colorMode != .color { throw ValidationError.fastFotoRequiresRGB }
         guard (1...9_999_999).contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
         guard (1...100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
         guard widthInches.isFinite else { throw ValidationError.unsupportedSetting("ADF width") }
@@ -293,7 +303,11 @@ public struct ScanSettings: Hashable, Sendable {
         p.append("COL", .word(colorMode.rawValue))
         p.append("FMT", .word("JPG"))
         if capabilities == nil || capabilities?.jpegQuality != nil { p.append("JPG", .decimal(jpegQuality)) }
-        if capabilities == nil || capabilities?.gammas.isEmpty == false { p.append("GMM", .word(gamma.rawValue)) }
+        if fastFotoColor {
+            Self.appendFastFotoColor(to: &p)
+        } else if capabilities == nil || capabilities?.gammas.isEmpty == false {
+            p.append("GMM", .word(gamma.rawValue))
+        }
         p.append("RSM", .integer(resolution))
         p.append("RSS", .integer(resolution))
         if hardwareCrop, let cropMargin { p.append("CRP", .integer(cropMargin)) }
@@ -303,5 +317,17 @@ public struct ScanSettings: Hashable, Sendable {
         }
         data.append(p.data)
         return data
+    }
+
+    // FastFoto 2.1.20 on Windows, FF-680W USB capture (docs/PROTOCOL.md). Each table maps
+    // one input byte to an output byte. The UM08 matrix is identity, with 0x20 for unity.
+    private static func appendFastFotoColor(to p: inout ESCI2Parameters) {
+        let red = Data((0...255).map { UInt8((15...208).contains($0) ? $0 + 1 : $0) })
+        let greenBlue = Data((0...255).map { UInt8((53...142).contains($0) ? $0 - 1 : $0) })
+        p.append("GMM", .word(Gamma.linear.rawValue))
+        p.append("GMT", .word("RED"), .string(red))
+        p.append("GMT", .word("GRN"), .string(greenBlue))
+        p.append("GMT", .word("BLU"), .string(greenBlue))
+        p.append("CMX", .word("UM08"), .string(Data([32, 0, 0, 0, 32, 0, 0, 0, 32])))
     }
 }

@@ -72,6 +72,7 @@ func scanSettings(from args: inout [String]) throws -> ScanSettings {
         default: throw UsageError(description: "--color takes rgb, gray, red, green or blue")
         }
     }
+    settings.fastFotoColor = flag("--fastfoto-color")
     if let gamma = try value("--gamma") {
         switch gamma {
         case "1", "1.0": settings.gamma = .linear

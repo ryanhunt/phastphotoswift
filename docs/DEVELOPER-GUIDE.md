@@ -177,6 +177,28 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
 - **Models.** Discovery lists the Epson ESC/I-2 models in `ScannerModel.all` by default, and `open()` checks the
   model in `INFO` against the same list. Only the FF-680W has been tested: see below.
 
+### FastFoto-compatible capture colour
+
+For RGB scans on the FF-680W, opt in before starting the scan.
+
+```swift
+var settings = ScanSettings.photoDefaults.with(sideMode: .picture)
+settings.fastFotoColor = true
+```
+
+The CLI equivalent is `swift run phastphoto scan -photo --fastfoto-color --sides picture --out scans`.
+Use a session that checks the scanner model. The option rejects greyscale, other models and
+`.unchecked` sessions before sending scan parameters.
+
+The scanner applies the [captured Windows FastFoto colour settings](PROTOCOL.md#what-epsons-software-does-on-windows-usb-capture)
+to both sides, including raw JPEGs. This selects gamma 1.0, three RGB tables and an identity matrix.
+Turning the option off restores the configured gamma (1.8 by default) and omits the tables and matrix.
+Resolution, quality, feeder and crop settings stay as configured.
+
+The reference was a 300 dpi USB scan. The package reproduces its colour parameters. Output has
+not been compared on hardware. FastFoto may do further processing after capture. The option adds
+no ICC profile. For ICC conversion, use a source profile calibrated for the selected scan settings.
+
 ### ICC colour profiles
 
 The default is `.preserve`. Keep the original scan in `RawSpool` and set `PrintPipelineSettings.pictureColor`

@@ -349,6 +349,9 @@ public actor ScannerSession {
     public func scan(_ settings: ScanSettings, onPage: @Sendable (ScannedPage) async throws -> Void) async throws -> ScanSummary {
         guard isOpen else { throw ScannerError.notConnected }
         guard !isScanning else { throw ScannerError.sessionBusy }
+        if settings.fastFotoColor, model != .ff680w {
+            throw ScannerError.fastFotoRequiresFF680W
+        }
         if let info = cachedInfo, !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
         var settings = settings
         if let limit = model?.maximumBlockSize, let size = settings.blockSize, size > limit { settings.blockSize = limit }

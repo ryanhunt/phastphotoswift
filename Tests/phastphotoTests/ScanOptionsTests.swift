@@ -18,6 +18,20 @@ import Testing
         #expect(settings.colorMode == .gray && settings.cropMargin == -2)
     }
 
+    @Test func fastFotoColorIsOptInAndPreservesPhotoSettings() throws {
+        var args = ["-photo", "--fastfoto-color", "--crop-margin", "5", "--on-start"]
+        let settings = try scanSettings(from: &args)
+        var expected = ScanSettings.photo
+        expected.fastFotoColor = true
+        expected.cropMargin = 5
+        #expect(settings == expected)
+        #expect(args == ["--on-start"])
+        for input in [["--gray", "--fastfoto-color"], ["-photo", "--fastfoto-color", "--color", "red"]] {
+            var args = input
+            #expect(throws: ScanSettings.ValidationError.fastFotoRequiresRGB) { try scanSettings(from: &args) }
+        }
+    }
+
     @Test func onlyOneTemplatePerScan() {
         for input in [["-photo", "-document"], ["-photo", "--photo"], ["-document", "-document"],
                       ["--preset", "long-documents", "--document"], ["-photo", "--preset", "photos"]] {
