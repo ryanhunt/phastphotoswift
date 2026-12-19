@@ -145,7 +145,9 @@ public struct RGBImage: Hashable, Sendable {
 
     /// The colour space for ``iccProfile`` (device RGB when untagged or unreadable).
     public var colorSpace: CGColorSpace {
-        iccProfile.flatMap { CGColorSpace(iccData: $0 as CFData) } ?? CGColorSpaceCreateDeviceRGB()
+        guard let iccProfile, let space = CGColorSpace(iccData: iccProfile as CFData),
+              space.model == .rgb else { return CGColorSpaceCreateDeviceRGB() }
+        return space
     }
 
     /// Decode JPEG (or any ImageIO format) data in its stored orientation. With `maxPixelSize`, ImageIO decodes
@@ -165,6 +167,15 @@ public struct RGBImage: Hashable, Sendable {
             image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         }
         guard let image else { throw CodingError.unreadableImage }
+        // ImageIO can infer a space for untagged JPEGs. Keep the actual embedded bytes, even for
+        // input profiles that cannot be the destination of a bitmap context.
+        if maxPixelSize == nil, CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString,
+           image.colorSpace?.model == .rgb, let header = try? JPEGProfile(data),
+           let samples = image.copy(colorSpace: CGColorSpaceCreateDeviceRGB()) {
+            var result = RGBImage(cgImage: samples)
+            result.iccProfile = try? header.profile()?.data
+            return result
+        }
         return RGBImage(cgImage: image)
     }
 
@@ -186,7 +197,7 @@ public struct RGBImage: Hashable, Sendable {
         options[kCGImageDestinationLossyCompressionQuality] = quality
         CGImageDestinationAddImage(destination, cgImage(), options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CodingError.encodingFailed }
-        return out as Data
+        return try embeddingProfile(in: out as Data)
     }
 
     static func context(width: Int, height: Int, space: CGColorSpace) -> CGContext? {

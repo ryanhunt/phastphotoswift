@@ -32,10 +32,12 @@ public struct PrintPipelineSettings: Equatable, Sendable {
     public var autoRotate: Bool
     /// Written into every saved file; empty fields are left alone. A picture's back text is added to it.
     public var metadata: PhotoMetadata
+    /// Applied to the picture before duplicate checking and enhancement. Backs keep their own colour space.
+    public var pictureColor: JPEGColorPolicy
 
     public init(crop: Bool = true, skipBlankBacks: Bool = true, blankThreshold: Double = BackPolicy.blankThreshold,
                 duplicates: DuplicateMode = .flag, enhancement: EnhancementOptions? = nil, autoRotate: Bool = true,
-                metadata: PhotoMetadata = PhotoMetadata()) {
+                metadata: PhotoMetadata = PhotoMetadata(), pictureColor: JPEGColorPolicy = .preserve) {
         self.crop = crop
         self.skipBlankBacks = skipBlankBacks
         self.blankThreshold = blankThreshold
@@ -43,6 +45,7 @@ public struct PrintPipelineSettings: Equatable, Sendable {
         self.enhancement = enhancement
         self.autoRotate = autoRotate
         self.metadata = metadata
+        self.pictureColor = pictureColor
     }
 }
 
@@ -220,7 +223,7 @@ public struct PrintPipeline: Sendable {
 
     private func processPicture(_ raw: Data, hardwareCropped: Bool, sides: BackPolicy.Sides, backText: String,
                                 warnings: inout [String]) async throws -> SideOutcome {
-        let (image, jpeg) = try cropped(raw, reusing: nil, hardwareCropped: hardwareCropped)
+        let (image, jpeg) = try settings.pictureColor.process(raw, crop: settings.crop && !hardwareCropped)
 
         // 5. Fast mode: a blank face-down side is the back of a print loaded face up.
         var ink: Double?

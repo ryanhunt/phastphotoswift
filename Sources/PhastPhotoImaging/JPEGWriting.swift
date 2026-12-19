@@ -35,6 +35,15 @@ extension RGBImage {
         }
         CGImageDestinationAddImageAndMetadata(destination, cgImage(), metadata, options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CodingError.encodingFailed }
-        return out as Data
+        return try embeddingProfile(in: out as Data)
+    }
+
+    // ImageIO may omit standard profiles or substitute its own equivalent.
+    func embeddingProfile(in jpeg: Data) throws -> Data {
+        guard let iccProfile else { return jpeg }
+        let profile = try RGBProfile(data: iccProfile)
+        let header = try JPEGProfile(jpeg)
+        if try header.profile() == profile { return jpeg }
+        return header.replacing(with: profile)
     }
 }

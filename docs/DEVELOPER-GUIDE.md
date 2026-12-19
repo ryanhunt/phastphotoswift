@@ -135,6 +135,43 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
 - **Models.** Discovery lists the Epson ESC/I-2 models in `ScannerModel.all` by default, and `open()` checks the
   model in `INFO` against the same list. Only the FF-680W has been tested: see below.
 
+### ICC colour profiles
+
+The default is `.preserve`. Keep the original scan in `RawSpool` and set `PrintPipelineSettings.pictureColor`
+for the picture and its enhanced copy. This leaves backs and scanner settings alone. Colour processing
+runs after any software crop and before duplicate checking and enhancement. Crop and conversion share
+one JPEG encode.
+
+```swift
+import Foundation
+import PhastPhotoImaging
+import PhastPhotoPipeline
+
+let embedded = try RGBProfile.embedded(in: jpeg)  // nil if the JPEG has no ICC segments
+let scanner = try RGBProfile(data: Data(contentsOf: calibrationURL))
+let export = JPEGColorPolicy.convert(to: .sRGB, assumingUntagged: scanner)
+let settings = PrintPipelineSettings(pictureColor: export)
+let shareCopy = try export.applying(to: jpeg)      // also works outside the pipeline
+```
+
+Only supply a calibration that matches the scanner and acquisition settings, including gamma.
+The FF-680W can send untagged JPEGs. Neither the gamma setting nor an inferred display colour space
+identifies the scanner profile. If the source is unknown, preserve the file. Omitting the fallback
+makes conversion throw `ColorProfileError.missingSourceProfile` for an untagged JPEG. An embedded
+profile takes precedence. A broken ICC segment sequence throws even with a fallback.
+
+- `.assign(scanner)` adds or replaces the profile. It leaves compressed pixels and other metadata
+  intact. Use it when you know how to interpret the existing samples.
+- `.convert(to: .displayP3)` or `.convert(to: .sRGB)` uses Core Graphics to recalculate the samples
+  for the destination. You can also supply a custom RGB destination. Conversion can lose out-of-gamut
+  colours and re-encodes the JPEG when the profiles differ.
+- For decoded pixels, set `RGBImage.iccProfile` to the profile's `data` to assign it, or call
+  `try image.converted(to: .sRGB)` to get new pixels. Use `RGBProfile.embedded(in:)` on the original
+  JPEG to distinguish an embedded profile from a decoder's assumption.
+
+The explicit policies accept RGB JPEGs. Leave greyscale scans on `.preserve`. These operations do
+not calibrate the scanner or reproduce FastFoto's automatic corrections.
+
 ### Other Epson scanners (untested)
 
 `ScannerModel.all` lists 82 Epson scanners that SANE's epsonds driver drives with the same ESC/I-2 commands: the
