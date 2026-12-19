@@ -38,6 +38,18 @@ final class HarnessModel {
         var id: String { rawValue }
     }
 
+    private enum ScannerTarget {
+        case bonjour(DiscoveredScanner), address(String), usb
+
+        var name: String {
+            switch self {
+            case .bonjour(let scanner): scanner.name
+            case .address(let host): host
+            case .usb: "the scanner over USB"
+            }
+        }
+    }
+
     /// Wi-Fi by default; USB is offered when this build embeds the driver (the PhastPhotoHarnessUSB target).
     var connection: Connection = .wifi
     /// Whether the driver answers for a plugged-in scanner (enabled in Settings and the scanner attached).
@@ -56,6 +68,7 @@ final class HarnessModel {
     // Discovery
     var discovery: DiscoveryState = .idle
     var scanners: [DiscoveredScanner] = []
+    /// Keep the selection when it disappears from Bonjour so its offline state stays visible.
     var selected: DiscoveredScanner?
     /// Skips Bonjour: an IP address or host name typed by hand.
     var manualHost = ""
@@ -83,6 +96,8 @@ final class HarnessModel {
     private var browseTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
     private var activeSession: ScannerSession?
+    private var usbModel: ScannerModel?
+    private var manualScanner: (host: String, model: ScannerModel, isConnected: Bool)?
     private var sampleSeed = 0
     private let logger = Logger(subsystem: "PhastPhotoHarness", category: "harness")
 
@@ -138,15 +153,22 @@ final class HarnessModel {
         browseTask = Task {
             do {
                 for try await list in ScannerDiscovery.scanners(filter: filter) {
+                    guard !Task.isCancelled else { return }
                     scanners = list
-                    if let current = selected, list.contains(current) {} else { selected = list.first }
+                    if let current = selected {
+                        if let updated = list.first(where: current.remembered.matches) { selected = updated }
+                    } else {
+                        selected = list.first
+                    }
                     log(list.isEmpty ? "no scanners listed" : "found: " + list.map(\.name).joined(separator: ", "))
                 }
             } catch DiscoveryError.localNetworkDenied {
+                guard !Task.isCancelled else { return }
                 discovery = .denied
                 log("discovery: local network access denied (DiscoveryError.localNetworkDenied)")
                 return
             } catch let error as DiscoveryError {
+                guard !Task.isCancelled else { return }
                 switch error {
                 case .waiting(let reason): discovery = .waiting(reason)
                 default: discovery = .failed(error.localizedDescription)
@@ -154,11 +176,12 @@ final class HarnessModel {
                 log("discovery: \(error.localizedDescription)")
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 discovery = .failed("\(error)")
                 log("discovery failed: \(error)")
                 return
             }
-            if discovery == .browsing { discovery = .stopped }
+            if !Task.isCancelled, discovery == .browsing { discovery = .stopped }
         }
     }
 
@@ -181,30 +204,76 @@ final class HarnessModel {
         var errorDescription: String? { ScannerConnection.noUSBMessage }
     }
 
-    private func makeTransport() throws -> any ScannerTransport {
-        if connection == .usb {
+    private var scannerTarget: ScannerTarget? {
+        if connection == .usb { return .usb }
+        let host = manualHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !host.isEmpty { return .address(host) }
+        return selected.map(ScannerTarget.bonjour)
+    }
+
+    var scannerArtwork: (model: ScannerModel, isConnected: Bool)? {
+        switch scannerTarget {
+        case .bonjour(let scanner):
+            // A listed scanner can be busy or have an empty feeder and still be online.
+            return scanner.knownModel.map { ($0, scanners.contains(scanner)) }
+        case .address(let host):
+            guard let manualScanner, manualScanner.host == host else { return nil }
+            return (manualScanner.model, manualScanner.isConnected)
+        case .usb:
+            return usbModel.map { ($0, usbPresent) }
+        case nil:
+            return nil
+        }
+    }
+
+    private func makeConnection() throws -> (ScannerTarget, any ScannerTransport) {
+        guard let target = scannerTarget else { throw NoTarget() }
+        switch target {
+        case .usb:
             refreshUSB()
             guard usbPresent else { throw NoUSBScanner() }
-            return USBTransport(driverBundleID: Self.driverBundleID)
+            return (target, USBTransport(driverBundleID: Self.driverBundleID))
+        case .address(let host):
+            return (target, NetworkTransport(host: host))
+        case .bonjour(let scanner):
+            return (target, NetworkTransport(endpoint: scanner.endpoint))
         }
-        let host = manualHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !host.isEmpty { return NetworkTransport(host: host) }
-        guard let selected else { throw NoTarget() }
-        return NetworkTransport(endpoint: selected.endpoint)
     }
 
     /// Asks IOKit whether the driver is running for an attached scanner. Cheap; called before each USB session
-    /// and from the USB row's button.
+    /// and while the USB controls are visible.
     func refreshUSB() {
         let present = USBTransport.isScannerPresent(driverBundleID: Self.driverBundleID)
         if present != usbPresent { log(present ? "USB: scanner found (driver running)" : "USB: no scanner (cable, power or driver)") }
         usbPresent = present
     }
 
-    private var targetName: String {
-        if connection == .usb { return "the scanner over USB" }
-        let host = manualHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        return host.isEmpty ? (selected?.name ?? "?") : host
+    private func identifyScanner(_ session: ScannerSession, at target: ScannerTarget) async {
+        switch target {
+        case .bonjour:
+            break
+        case .address(let host):
+            manualScanner = await session.model.map { (host, $0, true) }
+        case .usb:
+            usbModel = await session.model
+        }
+    }
+
+    private func refreshConnection(after error: Error, at target: ScannerTarget) {
+        switch target {
+        case .bonjour:
+            break
+        case .usb:
+            refreshUSB()
+        case .address(let host):
+            guard manualScanner?.host == host, let error = error as? ScannerError else { return }
+            switch error {
+            case .connectionFailed, .connectionClosed, .notConnected, .timedOut:
+                manualScanner?.isConnected = false
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Info and status
@@ -229,16 +298,21 @@ final class HarnessModel {
 
     private func query(_ name: String, _ body: @escaping (ScannerSession) async throws -> Void) {
         guard !isBusy else { return }
+        let target: ScannerTarget
         let transport: any ScannerTransport
-        do { transport = try makeTransport() } catch { log("\(name): \(error.localizedDescription)"); return }
+        do { (target, transport) = try makeConnection() } catch { log("\(name): \(error.localizedDescription)"); return }
         queryRunning = name
-        log("\(name): connecting to \(targetName)")
+        log("\(name): connecting to \(target.name)")
         Task {
             let clock = ContinuousClock(), start = clock.now
             do {
-                try await ScannerSession.withSession(transport: transport) { try await body($0) }
+                try await ScannerSession.withSession(transport: transport) { session in
+                    await identifyScanner(session, at: target)
+                    try await body(session)
+                }
                 log("\(name): done in \(Self.seconds(start.duration(to: clock.now)))")
             } catch {
+                refreshConnection(after: error, at: target)
                 if name == "status" { statusText = Self.describe(error) }
                 log("\(name) failed: \(Self.describe(error))")
             }
@@ -262,8 +336,9 @@ final class HarnessModel {
     /// processed on another task.
     func startScan() {
         guard !isBusy else { return }
+        let target: ScannerTarget
         let transport: any ScannerTransport
-        do { transport = try makeTransport() } catch { log("scan: \(error.localizedDescription)"); return }
+        do { (target, transport) = try makeConnection() } catch { log("scan: \(error.localizedDescription)"); return }
         let mode = sideMode, dpi = dpi
         let settings: ScanSettings = {
             var s = ScanSettings.photoDefaults
@@ -278,9 +353,9 @@ final class HarnessModel {
         let queue = ProcessingQueue(processor: processor) { records in await self.received(records) }
         isScanning = true
         isProcessing = true
-        scanProgress = "connecting to \(targetName)"
+        scanProgress = "connecting to \(target.name)"
         updateIdleTimer()
-        log("\(run): connecting to \(targetName)")
+        log("\(run): connecting to \(target.name)")
 
         scanTask = Task {
             let clock = ContinuousClock(), start = clock.now
@@ -289,6 +364,7 @@ final class HarnessModel {
             do {
                 let summary = try await ScannerSession.withSession(transport: transport) { session in
                     self.activeSession = session
+                    await self.identifyScanner(session, at: target)
                     self.scanProgress = "scanning"
                     return try await session.scan(settings) { page in
                         let spooled = try spool.write(page)
@@ -302,6 +378,7 @@ final class HarnessModel {
                 log("\(summary.pageCount) sides scanned in \(Self.seconds(start.duration(to: clock.now)))"
                     + (summary.stoppedEarly ? " (stopped after the current print)" : ""))
             } catch {
+                refreshConnection(after: error, at: target)
                 log("scan failed: \(Self.describe(error))")
             }
             activeSession = nil

@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.6**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.7**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.6")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.7")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -176,6 +176,29 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
   (and a stack stops after one print); crop those with `AutoCrop`.
 - **Models.** Discovery lists the Epson ESC/I-2 models in `ScannerModel.all` by default, and `open()` checks the
   model in `INFO` against the same list. Only the FF-680W has been tested: see below.
+
+### Scanner product images
+
+`PhastPhotoScanner` bundles transparent 320 × 320 PNGs for the FF-680W and FF-640. Pass the
+app's power state to select the open or closed image. Use the model from discovery
+(`scanner.knownModel`), the connected session (`await session.model`), or a saved model when
+the scanner is off.
+
+```swift
+import Foundation
+import PhastPhotoProtocol
+import PhastPhotoScanner
+
+let openImageURL = ScannerModel.ff680w.productImageURL(isPoweredOn: true)
+let closedImageURL = ScannerModel.ff680w.productImageURL(isPoweredOn: false)
+if let closedImageURL {
+    let png = try Data(contentsOf: closedImageURL)
+    // Pass the PNG to your app's image decoder.
+}
+```
+
+Other models return `nil`. A scanner that reports an empty feeder, a jam, or busy can still be
+powered on. `ScannerStatus.isReady` tells you whether scanning can start.
 
 ### FastFoto-compatible capture colour
 
@@ -743,6 +766,9 @@ beside XMP). The screen stays on while it scans or processes.
    is.
 3. Tap **Find scanners**: the first browse shows the local network prompt. Try allowing and refusing it (refusal
    should show "local network access denied"; Settings > Privacy & Security > Local Network turns it back on).
+   The Scanner section shows the selected FastFoto's open photo when connected and closed photo when offline.
+   Leave discovery running to see the photo change when a selected Wi-Fi scanner leaves Bonjour and reappears.
+   For USB or a manually entered address, use **Info**, **Status**, or a scan to identify the model first.
 4. **Info**, **Status** (feeder empty, loaded, cover open), then **Scan the loaded stack** at 300 and 600 dpi.
    **Stop after this print** stops cleanly; **Cancel now** is the hard cancel, to see whether it jams.
 5. Each print logs its time and peak memory (`phys_footprint`, sampled every 5 ms) to the screen and to
