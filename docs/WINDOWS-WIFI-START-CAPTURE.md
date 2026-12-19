@@ -1,5 +1,8 @@
 # Capture the FF-680W Wi-Fi Start button on Windows
 
+See [Wi-Fi pairing and Start on the FF-680W](WIFI-START-PROTOCOL.md) for the three
+Windows traces, the pairing change, and the Swift implementation notes.
+
 Capture one physical Start press and find the first packet it causes. Preserve the scanner's existing pairing.
 This run uses the PC's Wi-Fi or Ethernet adapter with Wireshark and Npcap. No Swift build or USBPcap is needed.
 Keep raw captures and notes outside the checkout.
