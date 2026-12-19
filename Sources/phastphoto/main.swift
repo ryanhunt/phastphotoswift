@@ -2,7 +2,7 @@
 //
 //   phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
 //   phastphoto [--host HOST] health [--show-identifiers] [--community NAME]
-//   phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3] [--width IN]
+//   phastphoto [--host HOST] scan [--dpi N] [--gray | --fastfoto-color] [--quality N] [--deskew] [--double-feed 1|3] [--width IN]
 //                                [--sides picture|both|back|fast] [--watch] [--out DIR] [--metadata [--metadata-serial]]
 //                                [--process PIPELINE...]
 //   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
@@ -34,7 +34,7 @@ let usage = """
     usage: phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
            phastphoto [--host HOST] health [--show-identifiers] [--community NAME]
            phastphoto --usb button [--session | --status] [--seconds N]
-           phastphoto [--host HOST] scan [--dpi N] [--gray] [--quality N] [--deskew] [--double-feed 1|3]
+           phastphoto [--host HOST] scan [--dpi N] [--gray | --fastfoto-color] [--quality N] [--deskew] [--double-feed 1|3]
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch] [--out DIR]
                                          [--metadata [--metadata-serial]] [--process [PIPELINE OPTIONS]]
@@ -304,6 +304,7 @@ func describe(_ page: SpooledPage) -> String {
             }
         }
         if flag("--gray") { settings.colorMode = .gray }
+        settings.fastFotoColor = flag("--fastfoto-color")
         if flag("--deskew") { settings.hardwareDeskew = true }
         if flag("--no-hardware-crop") { settings.hardwareCrop = false }
         let mode = try sideMode(default: .both)

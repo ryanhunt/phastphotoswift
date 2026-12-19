@@ -55,7 +55,12 @@ public struct ScanSettings: Hashable, Sendable {
     public var hardwareCrop: Bool
     /// JPEG quality, 1–100.
     public var jpegQuality: Int
+    /// Gamma used when ``fastFotoColor`` is off.
     public var gamma: Gamma
+    /// Use the FF-680W colour settings captured from Windows FastFoto on both sides. This selects
+    /// gamma 1.0 and the captured RGB tables and matrix without changing the stored ``gamma``.
+    /// Requires RGB. This does not apply software enhancements or assign an ICC profile.
+    public var fastFotoColor: Bool
     /// Height of the area requested, in inches: the longest print you expect. Real heights come back per page.
     public var maximumLengthInches: Double
     /// Width of the strip read, centred like the feeder; clamped to 2–8.5 in. Narrower sends less data.
@@ -75,7 +80,8 @@ public struct ScanSettings: Hashable, Sendable {
         maximumLengthInches: Double = 36,
         widthInches: Double = 8.5,
         blockSize: Int? = ScanSettings.defaultBlockSize,
-        hardwareCrop: Bool = true
+        hardwareCrop: Bool = true,
+        fastFotoColor: Bool = false
     ) {
         self.resolution = resolution
         self.colorMode = colorMode
@@ -84,6 +90,7 @@ public struct ScanSettings: Hashable, Sendable {
         self.doubleFeedDetection = doubleFeedDetection
         self.jpegQuality = jpegQuality
         self.gamma = gamma
+        self.fastFotoColor = fastFotoColor
         self.maximumLengthInches = maximumLengthInches
         self.widthInches = widthInches
         self.blockSize = blockSize
@@ -91,6 +98,7 @@ public struct ScanSettings: Hashable, Sendable {
     }
 
     public enum ValidationError: Error, Hashable, Sendable, CustomStringConvertible {
+        case fastFotoRequiresRGB
         case unsupportedResolution(Int)
         case jpegQualityOutOfRange(Int)
         case lengthOutOfRange(Double)
@@ -99,6 +107,7 @@ public struct ScanSettings: Hashable, Sendable {
 
         public var description: String {
             switch self {
+            case .fastFotoRequiresRGB: "FastFoto colour requires an RGB scan"
             case .unsupportedResolution(let dpi): "unsupported resolution \(dpi) dpi"
             case .jpegQualityOutOfRange(let q): "JPEG quality \(q) is outside 1–100"
             case .lengthOutOfRange(let l): "maximum length \(l) in is outside 2–240"
@@ -109,6 +118,7 @@ public struct ScanSettings: Hashable, Sendable {
     }
 
     public func validate() throws {
+        if fastFotoColor && colorMode != .color { throw ValidationError.fastFotoRequiresRGB }
         guard Self.supportedResolutions.contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
         guard (1 ... 100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
         guard (2 ... 240).contains(maximumLengthInches) else { throw ValidationError.lengthOutOfRange(maximumLengthInches) }
@@ -185,7 +195,11 @@ public struct ScanSettings: Hashable, Sendable {
         p.append("COL", .word(colorMode.rawValue))
         p.append("FMT", .word("JPG"))
         p.append("JPG", .decimal(jpegQuality))
-        p.append("GMM", .word(gamma.rawValue))
+        if fastFotoColor {
+            Self.appendFastFotoColor(to: &p)
+        } else {
+            p.append("GMM", .word(gamma.rawValue))
+        }
         p.append("RSM", .integer(resolution))
         p.append("RSS", .integer(resolution))
         p.append("ACQ", .integer(left), .integer(0), .integer(width), .integer(length))
@@ -194,5 +208,17 @@ public struct ScanSettings: Hashable, Sendable {
         }
         data.append(p.data)
         return data
+    }
+
+    // FastFoto 2.1.20 on Windows, FF-680W USB capture (docs/PROTOCOL.md). Each table maps
+    // one input byte to an output byte. The UM08 matrix is identity, with 0x20 for unity.
+    private static func appendFastFotoColor(to p: inout ESCI2Parameters) {
+        let red = Data((0...255).map { UInt8((15...208).contains($0) ? $0 + 1 : $0) })
+        let greenBlue = Data((0...255).map { UInt8((53...142).contains($0) ? $0 - 1 : $0) })
+        p.append("GMM", .word(Gamma.linear.rawValue))
+        p.append("GMT", .word("RED"), .string(red))
+        p.append("GMT", .word("GRN"), .string(greenBlue))
+        p.append("GMT", .word("BLU"), .string(greenBlue))
+        p.append("CMX", .word("UM08"), .string(Data([32, 0, 0, 0, 32, 0, 0, 0, 32])))
     }
 }
