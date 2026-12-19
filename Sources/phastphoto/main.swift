@@ -2,7 +2,7 @@
 //
 //   phastphoto [--host HOST | --usb] discover [--all] | info [--show-serial] | capa | status
 //   phastphoto [--scanner NAME | --host HOST | --usb] health [--show-identifiers] [--community NAME | --maintenance]
-//   phastphoto [--scanner NAME | --host HOST | --usb] scan [-photo | -document | --preset photos|documents|long-documents] [--dpi N]
+//   phastphoto [--scanner NAME | --host HOST | --usb] scan [-photo | -document | --preset photos|documents|long-documents] [--dpi N] [--fastfoto-color]
 //                                [--sides picture|both|back|fast] [--watch | --on-start] [--out DIR] [--metadata [--metadata-serial]]
 //                                [--process PIPELINE...]
 //   phastphoto process [--sides MODE] [--out DIR] [--metadata [--metadata-serial]] [PIPELINE...] RAW...
@@ -41,7 +41,7 @@ let usage = """
            phastphoto --usb button [--session | --status] [--seconds N]
            phastphoto [--scanner NAME | --host HOST | --usb] scan [-photo | -document | --preset photos|documents|long-documents]
                                          [--dpi N] [--quality N]
-                                         [--color rgb|gray|red|green|blue | --gray] [--gamma 1.0|1.8]
+                                         [--color rgb|gray|red|green|blue | --gray] [--gamma 1.0|1.8] [--fastfoto-color]
                                          [--deskew | --no-deskew] [--double-feed off|1|3] [--crop-margin -20..20]
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch | --on-start] [--out DIR]

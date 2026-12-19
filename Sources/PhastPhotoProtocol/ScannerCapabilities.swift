@@ -92,6 +92,7 @@ public struct ScannerCapabilities: Hashable, Sendable {
         func require(_ allowed: Bool, _ name: String) throws {
             if !allowed { throw ScanSettings.ValidationError.unsupportedSetting(name) }
         }
+        try require(!settings.fastFotoColor, "FF-680W FastFoto colour")
         try require(imageFormats.contains("JPG"), "JPEG")
         try require(colorModes.contains(settings.colorMode), settings.colorMode.rawValue)
         try require(gammas.contains(settings.gamma) || (fields["GMM"].isEmpty && settings.gamma == .standard), "GMM")
