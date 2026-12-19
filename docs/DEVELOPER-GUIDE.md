@@ -236,10 +236,29 @@ profile takes precedence. A broken ICC segment sequence throws even with a fallb
 The explicit policies accept RGB JPEGs. Leave greyscale scans on `.preserve`. These operations do
 not calibrate the scanner or reproduce FastFoto's automatic corrections.
 
+### Untested Epson printers
+
+All 20 series below are **untested** on USB and Wi-Fi. The package recognises their names and
+product IDs. A printer with no automatic document feeder can only be queried. A printer with
+a feeder must also advertise compatible JPEG and scan settings. The package uses ESC/I-2 only.
+On iPad the USB driver matches interface 0, which may belong to another printer function.
+
+| Family | Listed series |
+|---|---|
+| EcoTank | ET-2700, ET-2710, ET-2800, ET-2810, ET-M2140, ET-M3140 |
+| L and M | L3150, L3250, L4150, M2140, M3140 |
+| WorkForce | WF-8510, WF-8590, WF-R8590 |
+| PX | PX-M7050, PX-M7050FX |
+| EW and XP | EW-052A, XP-2100, XP-2150, XP-2200 |
+
+Several models share a USB product ID. For a shared `INFO` name such as `PID 1135`, `session.model`
+returns the first match. Use `ScannerModel.reporting(productName:)` to see all candidates.
+Report the model on the case using the [AI-assisted test guide](TEST-YOUR-SCANNER.md).
+
 ### Other Epson scanners (untested)
 
-`ScannerModel.all` lists dedicated Epson ESC/I-2 feeder candidates including the FF-640, WorkForce DS and ES
-and RapidReceipt RR. **Only the FF-680W has been tried.** Tell your users so:
+`ScannerModel.all` lists Epson ESC/I-2 candidates including the FF-640, WorkForce DS and ES,
+RapidReceipt RR and selected multifunction printers. **Only the FF-680W has been tried.** Tell your users so:
 
 ```swift
 try await ScannerSession.withSession(transport: transport) { session in

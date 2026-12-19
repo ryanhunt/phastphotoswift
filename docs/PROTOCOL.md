@@ -358,7 +358,7 @@ The cause is not known. This package must never send `fwup`.
 
 ## Other ESC/I-2 models (local note, untested)
 
-`ScannerModel.all` includes the FF-680W and selected DS, ES and RR feeders from SANE's epsonds backend
+`ScannerModel.all` includes the FF-680W and selected DS, ES and RR feeders and multifunction printers from SANE's epsonds backend
 (sane-backends `doc/descriptions/epsonds.desc` and `backend/epsonds.c`, master, read 11 Dec 2026).
 The FF-640 is a separate untested entry. [VueScan 9.5.90](https://www.hamrick.com/newsletter/Newsletter-8.html)
 lists it among ESC/I-2 scanners. [OEM Drivers](https://oemdrivers.com/image-scanner-epson-fastfoto-ff-640)
@@ -373,6 +373,9 @@ reports USB `04B8:015F`. Confirm the descriptors, expected `#PRD` of `FF-640` an
 - **Upside-down second side:** epsonds turns the back side of duplex scans (side B here) 180° for the DS-1610,
   DS-1630 and DS-1660W. This package leaves the pages as they come (`ScannerModel.backSideUpsideDown`).
 - **Colour:** epsonds sets a colour matrix for some model families. This package doesn't; the FF-680W needs none.
+- **Untested printers.** Bonjour advertises a series name. `INFO #PRD` can instead contain `PID ` and four
+  uppercase hexadecimal USB product ID digits. For example, ET-2700 and L4150 share `PID 1135`.
+  Query-only devices without a feeder stop before `PARA`.
 - **Feeder only.** Require `INFO #ADF`. Use `AMIN` and `AMAX` (fallback `AREA`) in hundredths of an inch.
   The iPad driver matches interface 0. The Mac reads endpoints from the USB descriptors.
 - **Untested models.** Before `PARA`, check both `RSM` and `RSS` against `CAPA` lists or ranges, require JPEG
