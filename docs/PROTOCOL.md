@@ -274,6 +274,9 @@ parameter block: `#ADF CRP DFL3 DPLX`, `#RSM i0000300`, `#RSS i0000300`, `#COL C
 So Epson's own software sends hardware crop (`CRP `) and the 1 MiB buffer on this firmware. Each side came as
 `#pst`, data blocks, `#pen`, side A before side B.
 
+**Local implementation note.** See [FastFoto colour settings](FASTFOTO-COLOUR.md)
+for the exact 300 dpi tables, matrix, Swift encoder and byte-level checks.
+
 **The firmware updater** (Epson Firmware Updater, over USB) stays in control mode: `1C 58`, `INFO`, `STAT`, then
 `fwup` with the file's length as its parameter length (`fwupx0E93000`), the file in 1536-byte writes on `0x01`,
 the reply `fwupx0000000#parOK` about 1 s after the last write, and `FIN `. Six seconds later the scanner left
