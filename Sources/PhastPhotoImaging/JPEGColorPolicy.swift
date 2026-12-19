@@ -56,12 +56,18 @@ public enum JPEGColorPolicy: Equatable, Sendable {
         }
         var image = try RGBImage.decode(jpeg)
         if crop { image = AutoCrop.crop(image).image }
-        if let profile { image.iccProfile = profile.data }
-        if let destination, destination != profile {
-            image = try image.converted(to: destination)
+        if let profile {
+            let alreadyTagged = image.iccProfile == profile.data
+            image.iccProfile = profile.data
+            if let destination, destination != profile {
+                image = try image.converted(to: destination)
+            } else if !crop {
+                // Keep even the original segment order and boundaries for a no-op conversion.
+                if alreadyTagged { return (image, jpeg) }
+                return (image, try JPEGProfile(jpeg).replacing(with: profile))
+            }
         } else if !crop {
-            guard let profile else { return (image, jpeg) }
-            return (image, try JPEGProfile(jpeg).replacing(with: profile))
+            return (image, jpeg)
         }
         return (image, try image.jpegData(copyingMetadataFrom: jpeg))
     }

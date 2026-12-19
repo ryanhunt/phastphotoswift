@@ -21,6 +21,16 @@ import Testing
         #expect(try JPEGColorPolicy.assign(.sRGB).applying(to: replaced) == replaced)
     }
 
+    @Test func thumbnailUsesTheSameProfileAsFullSize() throws {
+        let raw = try syntheticJPEG()
+        let small = try RGBImage.decode(raw, maxPixelSize: 16)
+        #expect(small.iccProfile == nil)
+        #expect(throws: ColorProfileError.missingSourceProfile) { try small.converted(to: .sRGB) }
+        let tagged = try JPEGColorPolicy.assign(.sRGB).applying(to: raw)
+        let preview = try RGBImage.decode(tagged, maxPixelSize: 16)
+        #expect(preview.iccProfile == RGBProfile.sRGB.data)
+    }
+
     @Test func conversionNeedsKnownSource() throws {
         let raw = try RGBImage(width: 16, height: 16, fill: RGB(180, 90, 60)).jpegData(quality: 1)
         #expect(throws: ColorProfileError.missingSourceProfile) {
@@ -71,7 +81,11 @@ import Testing
         let a = segment(1, icc.prefix(128)), b = segment(2, icc.dropFirst(128))
         func inserting(_ bytes: Data) -> Data { raw.prefix(2) + bytes + raw.dropFirst(2) }
         #expect(try RGBProfile.embedded(in: inserting(b + a)) == .displayP3)
+        let split = inserting(a + b)
+        #expect(try JPEGColorPolicy.convert(to: .displayP3).applying(to: split) == split)
         for bad in [a, a + a, b + b] {
+            let convert = JPEGColorPolicy.convert(to: .sRGB, assumingUntagged: .displayP3)
+            #expect(throws: ColorProfileError.malformedProfile) { try convert.applying(to: inserting(bad)) }
             #expect(throws: ColorProfileError.malformedProfile) { try RGBProfile.embedded(in: inserting(bad)) }
         }
     }

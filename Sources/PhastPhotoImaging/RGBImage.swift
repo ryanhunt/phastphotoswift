@@ -169,7 +169,7 @@ public struct RGBImage: Hashable, Sendable {
         guard let image else { throw CodingError.unreadableImage }
         // ImageIO can infer a space for untagged JPEGs. Keep the actual embedded bytes, even for
         // input profiles that cannot be the destination of a bitmap context.
-        if maxPixelSize == nil, CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString,
+        if CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString,
            image.colorSpace?.model == .rgb, let header = try? JPEGProfile(data),
            let samples = image.copy(colorSpace: CGColorSpaceCreateDeviceRGB()) {
             var result = RGBImage(cgImage: samples)
