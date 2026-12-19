@@ -77,6 +77,39 @@ import Testing
         }
     }
 
+    @Test func printerWithFeederUsesAdvertisedSettings() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure {
+            $0.infoBody = Data("#ADFAMAXd850i0001400#PRDh008PID 08BC".utf8)
+            $0.capabilitiesBody = Data("#RSMLISTd300#RSSLISTd300#FMTJPG #COLM008".utf8)
+        }
+        await scanner.load(prints: [.placeholder(duplex: false)])
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
+            #expect(await session.model?.kind == .allInOne)
+            let settings = ScanSettings(colorMode: .gray, duplex: false, maximumLengthInches: 12, hardwareCrop: false)
+            let result = try await session.scan(settings) { _ in }
+            #expect(result.pageCount == 1)
+        }
+        let block = try #require(await scanner.parameterBlocks.first)
+        #expect(String(decoding: block, as: UTF8.self).hasPrefix("#ADF#COLM008#FMTJPG "))
+    }
+
+    @Test func printerWithoutFeederAllowsQueriesOnly() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.configure { $0.infoBody = Data("#PRDh008PID 1135".utf8) }
+        try await ScannerSession.withSession(transport: SimulatedTransport(scanner: scanner)) { session in
+            let info = try await session.info()
+            #expect(info.model?.kind == .allInOne && !info.hasDocumentFeeder)
+            _ = try await session.capabilities()
+            _ = try await session.status()
+            await #expect { try await session.scan(ScanSettings()) { _ in } } throws: { error in
+                if case ScannerError.noDocumentFeeder("PID 1135") = error { return true }
+                return false
+            }
+        }
+        #expect(await scanner.commands == ["INFO", "CAPA", "STAT", "FIN "])
+    }
+
     @Test func untestedModelPreflightAndRetry() async throws {
         let scanner = SimulatedScanner()
         await scanner.configure {

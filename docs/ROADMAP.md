@@ -429,7 +429,7 @@ real Vision on macOS (back text read, blank backs dropped, a repeated print flag
 
 ## Other Epson scanners
 
-The project targets dedicated Epson ESC/I-2 feeders that lack native macOS scanning. Open-source code that drives Epson scanners
+The project targets Epson ESC/I-2 feeders. Open-source code that drives Epson scanners
 (surveyed 11 Dec 2026):
 
 | Project | Licence | Commands | Scanners |
@@ -441,8 +441,9 @@ The project targets dedicated Epson ESC/I-2 feeders that lack native macOS scann
 | sane-airscan, SwiftESCL | GPL, MIT | eSCL (AirScan), not ESC/I-2 | Outside scope. Check eSCL separately from WSD |
 
 Use published model facts and protocol observations only. Keep the implementation independent and MIT licensed.
-Exclude other brands, printers, flatbed acquisition, eSCL/AirScan, WSD and scanners macOS can already scan
-with out of the box. On combination scanners only the feeder is in scope.
+Exclude other brands, flatbed acquisition, eSCL/AirScan and WSD. The 20 listed printer series
+are untested ESC/I-2 candidates. Only the feeder is in scope for scans. Collect
+[query and scan reports](TEST-YOUR-SCANNER.md) separately, including native macOS availability.
 
 ### Phase 1 — ESC/I-2 feeder capabilities (implemented, simulator tested)
 
@@ -454,8 +455,7 @@ with out of the box. On combination scanners only the feeder is in scope.
 
 ### Phase 2 — Verify the FF-640 and a document feeder [HW]
 
-1. Check for native scanning on a clean Mac without Epson software. Remove any model with native scanning
-   from the candidate list. Record the OS version, transport and firmware for each check.
+1. Check for native scanning on a clean Mac without Epson software. Prioritise devices without native scanning. Record the OS version, transport and firmware for each check.
 2. Start with FF-640 USB, then ES-500W USB and Wi-Fi. Confirm identity, feeder limits and the advertised
    JPEG settings. Use labelled test sheets to check side order, orientation, dimensions and end of paper.
 3. Check multi-sheet scans, graceful stop, recovery, and iPad USB where available. Record results by

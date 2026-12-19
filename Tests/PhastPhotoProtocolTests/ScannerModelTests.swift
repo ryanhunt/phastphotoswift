@@ -10,13 +10,19 @@ import Testing
         #expect(ScannerModel.named("DS-530")?.untestedNotice?.contains("DS-530 has not been tested") == true)
     }
 
-    @Test func dedicatedFeedersOnly() {
-        #expect(ScannerModel.all.count == 61)
+    @Test func listedScannerAndPrinterCandidates() {
+        #expect(ScannerModel.all.count == 81)
         #expect(Set(ScannerModel.all.map(\.name)).count == ScannerModel.all.count)
-        #expect(ScannerModel.all.allSatisfy { $0.kind != .allInOne })
+        let printers = ScannerModel.all.filter { $0.kind == .allInOne }
+        #expect(printers.count == 20)
+        for printer in printers {
+            #expect(!printer.isTested && printer.untestedNotice != nil)
+            #expect(ScannerModel.reporting(productName: printer.productName).contains(printer))
+            #expect(ScannerModel.withUSBProductID(printer.usbProductID).contains(printer))
+        }
         #expect(ScannerModel.named("DS-50000") == nil)
         #expect(ScannerModel.named("DS-5500") == nil)
-        #expect(ScannerModel.reporting(productName: "PID 1135").isEmpty)
+        #expect(ScannerModel.reporting(productName: "PID 1135").map(\.name) == ["ET-2700 Series", "L4150 Series"])
         #expect(ScannerModel.reporting(productName: "FF-640") == [.ff640])
         #expect(ScannerModel.withUSBProductID(0x015F) == [.ff640])
         #expect(ScannerModel.ff640.untestedNotice != nil)
@@ -27,7 +33,7 @@ import Testing
         #expect(ScannerModel.usbProductIDs.first == 0x016B)
         #expect(Set(ScannerModel.usbProductIDs).count == ScannerModel.usbProductIDs.count)
         #expect(Set(ScannerModel.usbProductIDs) == Set(ScannerModel.all.map(\.usbProductID)))
-        #expect(ScannerModel.usbProductIDs.count == 53)
+        #expect(ScannerModel.usbProductIDs.count == 64)
         #expect(ScannerModel.withUSBProductID(0x0145).map(\.name) == ["DS-6500", "DS-7500"])
         #expect(ScannerModel.withUSBProductID(0x016E).map(\.name) == ["ES-60W", "ES-60WW", "ES-60WB"])
     }
@@ -44,7 +50,7 @@ import Testing
         let ff = ScannerInfo(fields: ESCI2Fields(parsing: Data("#ADFTYPEFEED#ADFDPLX1SCN#PRDh007FF-680W".utf8) + Data([0])))
         #expect(ff.model == .ff680w && ff.hasDocumentFeeder)
         let allInOne = ScannerInfo(fields: ESCI2Fields(parsing: Data("#PRDh008PID 1135".utf8)))
-        #expect(allInOne.model == nil)
+        #expect(allInOne.model?.kind == .allInOne)
         #expect(!allInOne.hasDocumentFeeder)
         #expect(ScannerInfo(fields: ESCI2Fields(parsing: Data("#ADFTYPEFEED".utf8))).model == nil)
     }

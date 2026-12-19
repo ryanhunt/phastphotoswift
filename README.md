@@ -18,7 +18,14 @@ Use Swift 6 with macOS 13, iOS 16 or iPadOS 16 or later.
 Wi-Fi works on Mac, iPhone and iPad. USB works on Mac and on an M-series iPad
 with the [USB driver](Drivers/PhastPhotoUSBDriver/README.md).
 
-We tested only the FF-680W. Other listed Epson feeders are untested.
+**Only the FF-680W has been tested.** The FF-640, other Epson feeders and all 20 listed Epson
+multifunction printer series are **untested**. Printers can answer queries. Scanning requires
+a document feeder and compatible ESC/I-2 settings. The package cannot scan from the glass.
+
+[Find your printer](docs/DEVELOPER-GUIDE.md#untested-epson-printers) or
+[test your scanner with an AI agent and share feedback](docs/TEST-YOUR-SCANNER.md).
+A report is useful even if you cannot scan.
+
 We tested the roller counter reset only with a simulator.
 
 ## Get started

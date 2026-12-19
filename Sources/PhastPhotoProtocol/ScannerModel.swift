@@ -5,7 +5,7 @@ import Foundation
 /// **Only the FastFoto FF-680W has been tested with this package** (``isTested``).
 /// The other entries are candidates for hardware testing.
 ///
-/// The DS, ES and RR entries are a feeder-only subset of SANE’s epsonds list (sane-backends `doc/descriptions/epsonds.desc` and the model
+/// The DS, ES, RR and printer entries are a subset of SANE’s epsonds list (sane-backends `doc/descriptions/epsonds.desc` and the model
 /// table in `backend/epsonds.c`, master, read 11 Dec 2026). Only facts are taken from there: model names, USB
 /// product IDs, and the two per-model differences below. For DS-560, DS-40,
 /// DS-760 and DS-860 the two SANE files give different product IDs (the same four IDs, shuffled); this follows
@@ -18,13 +18,13 @@ public struct ScannerModel: Hashable, Sendable, CustomStringConvertible {
         case document
         /// RapidReceipt RR scanners.
         case receipt
-        /// Retained for source compatibility. No printers are listed.
+        /// Multifunction printer. Scans require a feeder.
         case allInOne
     }
 
     /// The name people know, the same as Bonjour's TXT `mdl`: `FF-680W`, `DS-530`.
     public let name: String
-    /// Expected model name in `INFO` `#PRD`.
+    /// Expected `INFO` `#PRD`. Multifunction printers report a PID shared by several models.
     public let productName: String
     /// USB product ID. The vendor is always Epson (``epsonVendorID``). Some models share one.
     public let usbProductID: Int
@@ -49,7 +49,7 @@ public struct ScannerModel: Hashable, Sendable, CustomStringConvertible {
         self.name = name
         self.usbProductID = usbProductID
         self.kind = kind
-        self.productName = name
+        self.productName = kind == .allInOne ? String(format: "PID %04X", usbProductID) : name
         maximumBlockSize = blockSize
         self.backSideUpsideDown = backSideUpsideDown
         isTested = tested
@@ -62,7 +62,7 @@ public struct ScannerModel: Hashable, Sendable, CustomStringConvertible {
     public static let ff640 = ScannerModel("FF-640", 0x015F, .photo)
 
     /// Every model this package accepts, the FF-680W first.
-    public static let all: [ScannerModel] = [ff680w, ff640] + documentScanners + receiptScanners
+    public static let all: [ScannerModel] = [ff680w, ff640] + documentScanners + receiptScanners + allInOnes
 
     private static let small = 1 << 18
 
@@ -98,12 +98,26 @@ public struct ScannerModel: Hashable, Sendable, CustomStringConvertible {
         .init("RR-620W", 0x01A5, .receipt),
     ]
 
+    private static let allInOnes: [ScannerModel] = [
+        .init("PX-M7050 Series", 0x08BC, .allInOne), .init("WF-8510 Series", 0x08BC, .allInOne),
+        .init("WF-8590 Series", 0x08BC, .allInOne), .init("PX-M7050FX Series", 0x08CC, .allInOne),
+        .init("WF-R8590 Series", 0x08CC, .allInOne),
+        .init("EW-052A Series", 0x114E, .allInOne), .init("XP-2100 Series", 0x114E, .allInOne),
+        .init("ET-2700 Series", 0x1135, .allInOne), .init("L4150 Series", 0x1135, .allInOne),
+        .init("ET-M2140 Series", 0x114A, .allInOne), .init("M2140 Series", 0x114A, .allInOne),
+        .init("ET-M3140 Series", 0x114F, .allInOne), .init("M3140 Series", 0x114F, .allInOne),
+        .init("L3150 Series", 0x1143, .allInOne), .init("ET-2710 Series", 0x1143, .allInOne),
+        .init("ET-2800 Series", 0x1187, .allInOne), .init("ET-2810 Series", 0x118A, .allInOne),
+        .init("L3250 Series", 0x118A, .allInOne), .init("XP-2150 Series", 0x119B, .allInOne),
+        .init("XP-2200 Series", 0x11B1, .allInOne),
+    ]
+
     /// The model with this name (Bonjour's TXT `mdl`), if it is listed.
     public static func named(_ name: String) -> ScannerModel? {
         all.first { $0.name == name }
     }
 
-    /// The models that report this `INFO` `#PRD`.
+    /// The models that report this `INFO` `#PRD`. One model, except all-in-ones that share a USB ID.
     public static func reporting(productName: String) -> [ScannerModel] {
         all.filter { $0.productName == productName }
     }
@@ -120,12 +134,17 @@ public struct ScannerModel: Hashable, Sendable, CustomStringConvertible {
 
     /// For people, when the model hasn't been tested: what to expect. `nil` for a tested model.
     public var untestedNotice: String? {
-        isTested ? nil : "The \(name) has not been tested with this package. Scanning may fail."
+        guard !isTested else { return nil }
+        if kind == .allInOne {
+            return "This Epson printer (\(productName)) is untested. Only the document feeder can scan."
+        }
+        return "The \(name) has not been tested with this package. Scanning may fail."
     }
 }
 
 extension ScannerInfo {
-    /// The listed model this scanner reports (`#PRD`), or `nil`.
+    /// The listed model this scanner reports (`#PRD`), or `nil`. All-in-ones that share a USB ID report the same
+    /// `#PRD`; this is then the first of them in ``ScannerModel/all``.
     public var model: ScannerModel? {
         productName.flatMap { ScannerModel.reporting(productName: $0).first }
     }
