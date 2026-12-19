@@ -1,5 +1,10 @@
 # Wi-Fi pairing and Start on the FF-680W
 
+**Implementation update:** The [Windows Swift test and Mac porting guide](WIFI-START-MAC-HANDOFF.md)
+adds the two TCP 1865 job exchanges omitted by the original capture filter.
+Complete JOBW before answering JobList and JOBR before answering PushScan.
+Then open a fresh image session. A SOAP-only implementation stalled at JobList.
+
 Windows FastFoto and Epson Event Manager, 2026-12-19. USB was disconnected.
 **Pairing stores a client name.** The PC advertised its name and current IPv4
 address in both Start runs. Only after FastFoto wrote that name to the scanner
@@ -43,7 +48,7 @@ could miss outbound broadcasts. The observed write was SNMPv1 over UDP 161.
 | 35/36 | SET the first OID at +21.576 s from setup frame 1 | One binding containing the PC name. Response echoed it with error status 0 after 26 ms. |
 | 44/45, 46/47 | GET the first OID again | New name at +24.883 s and again at +24.922 s. |
 
-Both observed names were 15 ASCII bytes. The previous one ended in a literal
+Both names in the FastFoto setup trace were 15 ASCII bytes. The previous one ended in a literal
 period. Neither had a NUL terminator. The write contained no IP address.
 Preserve bytes exactly. Do not infer a universal length, trim periods or invent
 padding. For initial hardware validation use a stable, unique 15-byte ASCII
@@ -62,9 +67,10 @@ keep it out of logs and fixtures. SNMPv1 sends the community in cleartext.
 
 ### Swift integration
 
-* [SNMP.swift](../Sources/PhastPhotoProtocol/SNMP.swift) already decodes v1
-  responses. Its request builder encodes NULL values for reads. Add a dedicated
-  pairing encoder for SetRequest (BER tag `0xA3`), version INTEGER 0, community
+* [SNMP.swift](../Sources/PhastPhotoProtocol/SNMP.swift) decodes v1
+  responses. Its request builder encodes NULL values for reads. The dedicated
+  [pairing encoder](../Sources/PhastPhotoProtocol/WindowsPairing.swift) uses
+  SetRequest (BER tag `0xA3`), version INTEGER 0, community
   OCTET STRING, request ID, zero error status and index, then a sequence of
   one varbind sequence containing the pairing OID and OCTET STRING (`0x04`).
   Keep the existing GET and GETNEXT paths read-only.

@@ -1,6 +1,130 @@
-# FF-680W Wi-Fi Start follow-up for Windows
+# FF-680W Wi-Fi Start handoff to macOS
 
-## Handoff for Astra
+**Windows verified a physical Start press through to a decoded JPEG and ScanEnd.**
+The missing step after discovery was job control on TCP 1865. On the Mac,
+first establish whether the scanner's multicast reaches the process. Then
+complete each job-control exchange **before** acknowledging the corresponding
+SOAP request. Keep the Mac listener and its existing tests. The Windows probe
+is a small hardware reference, not a replacement for that listener.
+
+## What we established on Windows
+
+| Experiment | Result |
+|---|---|
+| Passive Windows multicast membership, scanner paired to Mac, Mac listener off | Three scanner announcements within 0.5 ms, no scanner IGMP, no visible reply or TCP. Blue then orange. About nine seconds of follow-up. This confirms transmission to Windows only. |
+| Swift pairing on Windows | Saved the previous destination privately, wrote a synthetic receiver name with SNMP, verified the echo and independent GET, and verified again after restarting the receiver. The physical button reached the Swift TCP listener. |
+| SOAP JobList OK alone | Blue flashing. No PushScan, even when the scanner closed TCP first. |
+| Start acquisition directly after answering JobList | Lock, INFO, STAT and PARA worked. TRDT was sent. The first IMG returned INVD and the scan delivered zero pages. |
+| JOBW before JobListResponse, JOBR before PushScanResponse, then normal acquisition | One readable front-side JPEG and a complete ScanEnd exchange. No FastFoto or Epson Event Manager needed. |
+
+**The scanner was left registered to the Windows test receiver.** On the
+Mac, read the current name first. With the Windows receiver stopped, either
+advertise the same stored name verbatim for a temporary comparison or obtain
+permission to replace it with the Mac name and verify by GET. Do not run
+two listeners advertising the same name. Keep backups private.
+
+## Porting checklist
+
+1. Preserve any uncommitted Mac work before integrating this branch. The Mac
+   implementation described below was local to that checkout. Reuse its
+   pairing, multicast and SOAP parsing, including its duplicate protection.
+   [Wire details](WIFI-START-PROTOCOL.md) cover the OID, announcement and HTTP
+   bodies. The portable [pairing encoder](../Sources/PhastPhotoProtocol/WindowsPairing.swift)
+   shows the one binding tested. The 14-byte previous name and 15-byte test
+   name both read back. Avoid padding, truncation and case changes.
+2. Bind UDP 2968 and join `239.255.255.253` on the actual scanner-facing IPv4
+   interface. Listen on TCP 2968 before replying. Log received datagrams
+   **before** parser filtering and count rejected frames. Compare with a
+   simultaneous capture on that Mac interface. Local loopback delivery alone
+   cannot establish scanner delivery. If nothing reaches the interface,
+   investigate interface choice and multicast forwarding. If packets reach
+   the interface but the app sees none, check membership, socket ownership
+   and app network permissions. JOBW cannot fix missing multicast.
+3. Answer the three duplicate announcements as one burst. Use the bound
+   interface address, exact stored ClientName, v3 attributes and full transaction
+   ID. Send unicast from one ephemeral UDP port to scanner port 2968. The test
+   sent three replies about 500 ms apart. The first TCP callback may arrive
+   before the last reply. Keep both paths active.
+4. Implement the two short exchanges below. Map JobList to `.writeJob` and
+   PushScan with JobNumberIn 0 to `.readJob`. Use the configured scanner
+   endpoint, never a destination chosen from untrusted XML. Serialize scanner
+   ownership and reject out-of-order requests. Keep the workflow alive across
+   separate HTTP connections. Only admit one acquisition per accepted job.
+5. After sending PushScanResponse, enqueue acquisition once in a separate
+   task. Use `ScannerSession.withSession(transport: NetworkTransport(host: host),
+   requiredModel: "FF-680W")` and the existing scan pipeline. Keep answering
+   callbacks while the task runs. Acknowledge ScanEnd without another job
+   command. Let the scanner close each HTTP connection, with a bounded wait.
+   Handle cancellation, timeouts and duplicate requests without leaking a
+   lock or starting a second scan.
+
+## Short exchanges on TCP 1865
+
+Use [FF680WJobControl](../Sources/PhastPhotoProtocol/FF680WJobControl.swift)
+directly. It builds complete IS requests. See the [byte tests](../Tests/PhastPhotoProtocolTests/FF680WJobControlTests.swift)
+and [Windows transport](../Tools/WindowsStart/Acquisition.swift). For each
+step use a **fresh plain TCP connection**. This is what worked on this unit.
+The earlier button captures excluded 1865. The packet layout comes from the
+independent [epson2paperless reference](https://github.com/mtheuma/epson2paperless/blob/main/docs/PROTOCOL-REFERENCE.md#job-control-netscanmonitor-v3)
+and was validated through the Windows receiver on hardware.
+
+| Order | Host action | Expected scanner reply |
+|---|---|---|
+| 1 | Connect and read the welcome | IS type `0x8000` |
+| 2 | Send `FF680WJobControl.lock`, type `0x2100`, payload `01 A0 04 00 00 00 1E` (30 s) | `0xA100`, one byte `06` |
+| 3 | Send `step.request` once, type `0x2300` | `0xA300`, exactly `step.replyLength` bytes |
+| 4 | Send `ISPacket.unlock()` and close after the reply | `0xA101`, empty |
+| 5 | On the still-open inbound TCP 2968 connection, send the operation's OK response | Scanner closes that connection |
+
+The 12-byte IS header precedes two big-endian UInt32 values for command
+length and expected reply length, then the command itself. JOBW has a
+50-byte command including the fixed temporary job record, 58-byte payload,
+70-byte packet and zero reply bytes. JOBR has just the four ASCII command
+bytes, 12-byte payload, 24-byte packet and eight reply bytes. The probe
+checked the reply length without interpreting those eight bytes.
+
+On macOS, add a helper alongside the framing methods in
+[NetworkTransport.swift](../Sources/PhastPhotoScanner/NetworkTransport.swift).
+Reuse its connection setup, send and receivePacket helpers with bounded reads.
+Do not call `transfer` for a job packet. It wraps the bytes again as type
+`0x2000`. Do not enter ESC/I-2 command mode on either short connection.
+Release a claimed lock on failure when the stream is still usable, always
+close, and withhold success if the job reply is invalid. The normal image
+session retains its own lock settings and command mode.
+
+## Hardware acceptance test
+
+Use **one expendable sheet only**. The probe requests 300 dpi simplex and
+calls `stopAfterCurrentPrint()` when the first image arrives. Three sheets
+advanced from a stack during testing and only one JPEG was saved. For a batch
+remove that stop and give each page its own output path. Verify page counts
+and both sides independently before using originals.
+
+Approximate elapsed times from the first scanner announcement, from Swift
+logs with one-second resolution:
+
+| Elapsed | Expected observation |
+|---|---|
+| 0 s | UDP announcement burst and replies |
+| +1 s | JobList, JOBW acknowledged, unlock, JobListResponse |
+| +2 s | PushScan, JOBR acknowledged, unlock, PushScanResponse, Start event and a fresh acquisition lock |
+| +2 to +8 s | INFO, STAT, PARA, TRDT and repeated IMG requests |
+| +8 s | Saved one JPEG, requested stop between prints, FIN and unlock |
+| +9 s | ScanEndResponse and clean TCP close |
+
+These are observations, not sleep intervals. The receiver also performed a
+separate readiness check before arming. No timing dependency on it was tested.
+For a Mac regression test, mock both short connections and verify the order
+relative to the SOAP replies. Cover fragmented packets, bad reply type or
+length, lock refusal, duplicate PushScan, missing ScanEnd and cancellation.
+Keep machine-specific logs, packet files and scans outside Git.
+
+## Original Mac observations and request to Windows
+
+The following is the historical request, completed before switching pairing
+to the Windows Swift receiver.
+
+### Passive comparison request
 
 > Read this file and [the Windows Wi-Fi Start runbook](WINDOWS-WIFI-START-CAPTURE.md).
 > With Epson Event Manager and FastFoto closed on Windows and the scanner still paired

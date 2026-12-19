@@ -1,7 +1,7 @@
 import Foundation
 
 // SNMP v1 (RFC 1157) messages in BER (ITU-T X.690), enough to read a scanner's health values: GetRequest and
-// GetNextRequest out, GetResponse in. No SetRequest is encoded: the library only reads.
+// GetNextRequest out, GetResponse in. WindowsPairing separately encodes the destination SET.
 
 /// An SNMP object identifier, such as `1.3.6.1.2.1.1.3.0`.
 public struct SNMPOID: Hashable, Sendable, Comparable, CustomStringConvertible, ExpressibleByStringLiteral {
