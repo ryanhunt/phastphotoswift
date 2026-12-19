@@ -1,6 +1,7 @@
 import PhastPhotoProtocol
 import PhastPhotoScanner
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @Environment(HarnessModel.self) private var model
@@ -16,6 +17,7 @@ struct ContentView: View {
                 }
 
                 connectionSection
+                scannerArtwork
 
                 if model.connection == .wifi { discoverySection }
 
@@ -85,6 +87,28 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder private var scannerArtwork: some View {
+        if let artwork = model.scannerArtwork,
+           let url = artwork.model.productImageURL(isPoweredOn: artwork.isConnected),
+           let image = UIImage(contentsOfFile: url.path) {
+            Section {
+                HStack {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 112, height: 112)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(artwork.model.name).font(.headline)
+                        Text(artwork.isConnected ? "Connected" : "Offline")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var connectionSection: some View {
         @Bindable var model = model
         Section {
@@ -124,7 +148,13 @@ struct ContentView: View {
                     + "iPads, paid team).")
             }
         }
-        .onChange(of: model.connection) { _, new in if new == .usb { model.refreshUSB() } }
+        .task(id: model.connection) {
+            guard model.connection == .usb else { return }
+            while !Task.isCancelled {
+                model.refreshUSB()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
 
     @ViewBuilder private var discoverySection: some View {

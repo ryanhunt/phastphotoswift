@@ -25,7 +25,12 @@ let package = Package(
         .target(name: "PhastPhotoProtocol"),
         // C client for the iPadOS USB driver extension (Drivers/PhastPhotoUSBDriver); IOKit has no Swift module on iOS.
         .target(name: "CPhastPhotoDriverKit", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
-        .target(name: "PhastPhotoScanner", dependencies: ["PhastPhotoProtocol", "CPhastPhotoDriverKit"]),
+        .target(name: "PhastPhotoScanner",
+                dependencies: ["PhastPhotoProtocol", "CPhastPhotoDriverKit"],
+                resources: [
+                    .copy("Resources/epson-ff680w-off.png"), .copy("Resources/epson-ff680w-ready.png"),
+                    .copy("Resources/epson-ff640-off.png"), .copy("Resources/epson-ff640-ready.png"),
+                ]),
         .target(name: "PhastPhotoImaging"),
         .target(name: "PhastPhotoVision", dependencies: ["PhastPhotoImaging"]),
         .target(name: "PhastPhotoPipeline",
