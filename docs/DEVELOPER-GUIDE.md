@@ -231,10 +231,16 @@ Discard the selection on unplug, reset or driver restart. If the entry changes, 
 ask the user to choose. Never save the registry ID. The existing iPad initializer
 `USBTransport(driverBundleID:)` opens only when exactly one scanner matches.
 
-Hub selection has been tested with a simulated registry. To check on an iPad, connect two
-scanners, read each INFO report, unplug the selected scanner and verify the old selection fails
-both before and after replugging. Cancel a query, then select the new entry and repeat the query.
-Check that the other scanner remains available throughout.
+**Mixed USB hub check, 20 Dec 2026.** On an M1 iPad Pro running iPadOS 27.3, one test app
+embedded the PhastPhoto and ScanSnip drivers under separate bundle IDs. With both drivers
+enabled, PhastPhoto listed only the FF-680W and ScanSnip listed the iX100, iX500 and iX1500.
+All four models matched their scanner replies. Swapping the driver bundle IDs returned no matches.
+
+After cancellation before and during an Epson INFO query, a fresh query returned the same
+serial number. The iX500 answered after a pre-cancelled identity lookup. Unplugging either
+the FF-680W or iX500 left the other responsive. Each old selection failed both while unplugged
+and after reconnection. Each scanner returned with a new attachment ID. No paper was fed.
+Selection between two Epson scanners on one hub has only been tested in simulation.
 
 ### Scanner product images
 
