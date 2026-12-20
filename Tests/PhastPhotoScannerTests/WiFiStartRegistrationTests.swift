@@ -1,7 +1,7 @@
 import Foundation
 import Network
 @testable import PhastPhotoProtocol
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 import PhastPhotoTesting
 import Testing
 

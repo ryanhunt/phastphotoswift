@@ -71,7 +71,10 @@ public struct DiscoveredScanner: Hashable, Sendable {
     public func readHealth(community: String = "public", timeout: Duration = .seconds(2),
                            viaMaintenance: Bool = false) async throws -> ScannerHealth {
         if viaMaintenance {
-            return try await ScannerConnection.Route.bonjour(self).readHealth(viaMaintenance: true)
+            return try await ScannerSession.withSession(transport: NetworkTransport(endpoint: endpoint),
+                                                        requiredModel: "FF-680W") {
+                try await $0.maintenanceReport()
+            }
         }
         return try await ScannerHealthReader(scanner: self, community: community, timeout: timeout).read()
     }

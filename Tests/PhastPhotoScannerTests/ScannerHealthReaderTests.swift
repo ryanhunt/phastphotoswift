@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Testing
 @testable import PhastPhotoProtocol
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 /// An in-memory agent with GetNext semantics over a sorted table, and v1's noSuchName past the end.
 private actor FakeAgent: SNMPExchanging {

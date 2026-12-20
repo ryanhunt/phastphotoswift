@@ -4,7 +4,7 @@ import os
 import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 /// A loopback "IS" server in front of a ``SimulatedScanner``: hello, lock, `0x2000` data, unlock.
 final class ISTestServer: Sendable {

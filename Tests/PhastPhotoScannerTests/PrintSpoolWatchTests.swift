@@ -2,7 +2,7 @@ import Foundation
 import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 func page(_ index: Int, _ side: ScannedPage.Side, seed: UInt8 = 0) -> ScannedPage {
     ScannedPage(index: index, side: side, width: 2550, height: 1200, jpeg: fakeScanJPEG(filler: 100, seed: seed))

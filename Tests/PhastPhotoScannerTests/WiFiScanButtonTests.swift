@@ -3,7 +3,7 @@ import Network
 @testable import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 @Suite struct WiFiStartDiscoveryTests {
     @Test func onlyTheLiveNetScanRowIndicatesDiscovery() {

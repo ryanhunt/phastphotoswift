@@ -1,3 +1,4 @@
+import PhastPhotoWiFi
 import Foundation
 import Network
 import PhastPhotoProtocol
