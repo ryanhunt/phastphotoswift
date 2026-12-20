@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.7**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.8**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.7")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.8")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -26,6 +26,35 @@ targets: [
     ])
 ]
 ```
+
+### Wi-Fi-only document scanning
+
+From version 0.5.8, select only **PhastPhotoWiFi** in Xcode and `import PhastPhotoWiFi`.
+For SwiftPM, replace the two product dependencies above with the following entry.
+
+```swift
+.product(name: "PhastPhotoWiFi", package: "phastphotoswift")
+```
+
+The [iOS 18 consumer](../Examples/WiFiDocuments/Package.swift) shows the SwiftPM dependency.
+Add `PhastPhotoProtocol` if you want to name types such as `ScanSettings` explicitly.
+For USB and automatic USB selection, keep using `PhastPhotoScanner`.
+
+The [consumer source](../Examples/WiFiDocuments/Sources/WiFiDocuments/Documents.swift) scans
+the first listed Bonjour scanner or a host you specify. It checks the document preset against
+the scanner's capabilities and saves both sides as JPEGs. For multiple scanners, show the results
+of `ScannerDiscovery.scanners()` and pass the chosen endpoint to `NetworkTransport(endpoint:)`.
+Use `scanner.readHealth()` or `ScannerHealthReader(host: host).read()` separately from scanning.
+SNMP may be unavailable. Maintenance health remains specific to the FF-680W.
+
+Load FF-680W documents face down, top edge first. Keep the app in the foreground. To stop
+between sheets, call `await session.stopAfterCurrentPrint()` from another task. For a hard
+cancel, call `await session.cancelScan()` or cancel the scanning task. Let `withSession` finish
+before starting another scan.
+
+Run `Examples/WiFiDocuments/verify.sh` on a Mac with Xcode. It builds a separate Release
+framework for iOS 18 and checks the build graph, symbols and linked libraries for USB and
+driver dependencies. The macOS test `WiFiDocumentTests` uses a simulated scanner over TCP.
 
 ### Permissions
 
@@ -54,6 +83,7 @@ targets: [
 | Product | What it does |
 |---|---|
 | `PhastPhotoProtocol` | Wire formats only, no I/O: "IS" packets, ESC/I-2 tokens and commands, `ScanSettings` → `PARA` block, `INFO`/`STAT` parsing, the JPEG height fix, SNMP v1 messages and `ScannerHealth`. |
+| `PhastPhotoWiFi` | Bonjour, subnet probing, network transport, sessions, pages, Wi-Fi Start and health. No USB driver or IOKit dependency. |
 | `PhastPhotoScanner` | The client: discovery (`ScannerDiscovery` over Bonjour, `SubnetProbe` fallback), transports (`NetworkTransport` for Wi-Fi, `USBTransport` on macOS and, through a driver extension the app ships, on M-series iPads; `ScannerConnection.automatic()` to pick one), `ScannerSession` for queries and scans, `RawSpool` to write pages to disk as they arrive, `PrintAssembler` to pair each picture with its back, `ScannerWatch` to scan each stack as it is loaded, `ScannerHealthReader` for firmware and roller wear over SNMP. |
 | `PhastPhotoImaging` | Image processing, no Vision: `AutoCrop` (find, straighten and crop the print), `InkFraction` (blank backs), `BackText` (keep handwriting, drop lab codes; dates), `PenInk` (a lone word written in pen is kept), `Duplicates`/`DuplicateIndex`, enhancement (`removingRedEye`, `restoredFaded`, `autoEnhanced`, `adjusted`, `RGBImage.enhancedCopy`), `PhotoMetadata` and `PhotoOrientation` (lossless), `ScanProvenance` (opt-in scanner, scan time, dpi and size in EXIF/TIFF/XMP or PDF document info), `FastFotoImport`. |
 | `PhastPhotoVision` | Apple Vision: `BackReader` (OCR of print backs), `BackPolicy` (which backs to keep), `AutoRotation` (faces, then scene), `EyeFinder` (for red-eye), `VisionWarmUp`. |

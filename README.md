@@ -1,6 +1,6 @@
 # phastphotoswift
 
-**Version 0.5.7** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
+**Version 0.5.8** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
 
 Use this Swift package to scan photos and documents with an Epson FastFoto FF-680W.
 Your app controls the scanner and provides the user interface.
@@ -17,6 +17,9 @@ Your app controls the scanner and provides the user interface.
 Use Swift 6 with macOS 13, iOS 16 or iPadOS 16 or later.
 Wi-Fi works on Mac, iPhone and iPad. USB works on Mac and on an M-series iPad
 with the [USB driver](Drivers/PhastPhotoUSBDriver/README.md).
+
+For a Wi-Fi-only app, use `PhastPhotoWiFi` from version 0.5.8 or later.
+See the [iOS 18 document example](docs/DEVELOPER-GUIDE.md#wi-fi-only-document-scanning).
 
 **Only the FF-680W has been tested.** The FF-640, other Epson feeders and all 20 listed Epson
 multifunction printer series are **untested**. Printers can answer queries. Scanning requires

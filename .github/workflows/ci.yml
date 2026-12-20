@@ -39,6 +39,9 @@ jobs:
       - name: Build (iOS device)
         run: xcodebuild -scheme PhastPhoto-Package -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO
 
+      - name: Verify Wi-Fi-only Release consumer (iOS 18)
+        run: Examples/WiFiDocuments/verify.sh
+
   driver:
     runs-on: macos-latest
     # A hung test must not hold a runner for the 6-hour default.

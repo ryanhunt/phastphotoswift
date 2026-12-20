@@ -1,3 +1,4 @@
+import PhastPhotoWiFi
 #if os(macOS) || os(iOS)
 import CPhastPhotoDriverKit
 import Foundation

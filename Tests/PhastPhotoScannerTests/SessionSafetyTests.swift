@@ -4,7 +4,7 @@ import os
 import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 /// Collects values from `@Sendable` callbacks.
 final class EventLog<T: Sendable>: Sendable {

@@ -7,7 +7,9 @@ let package = Package(
     products: [
         // Wire formats only: "IS" packets, ESC/I-2 tokens and commands, scan settings, JPEG fix-up.
         .library(name: "PhastPhotoProtocol", targets: ["PhastPhotoProtocol"]),
-        // The scanner client: Bonjour discovery, Wi-Fi transport, sessions and scans.
+        // Network scanning without USB drivers or IOKit.
+        .library(name: "PhastPhotoWiFi", targets: ["PhastPhotoWiFi"]),
+        // Full client with automatic transport selection and USB.
         .library(name: "PhastPhotoScanner", targets: ["PhastPhotoScanner"]),
         // Image processing for scanned prints: crop, blank backs, and more (no scanner needed).
         .library(name: "PhastPhotoImaging", targets: ["PhastPhotoImaging"]),
@@ -25,8 +27,9 @@ let package = Package(
         .target(name: "PhastPhotoProtocol"),
         // C client for the iPadOS USB driver extension (Drivers/PhastPhotoUSBDriver); IOKit has no Swift module on iOS.
         .target(name: "CPhastPhotoDriverKit", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
+        .target(name: "PhastPhotoWiFi", dependencies: ["PhastPhotoProtocol"]),
         .target(name: "PhastPhotoScanner",
-                dependencies: ["PhastPhotoProtocol", "CPhastPhotoDriverKit"],
+                dependencies: ["PhastPhotoWiFi", "PhastPhotoProtocol", "CPhastPhotoDriverKit"],
                 resources: [
                     .copy("Resources/epson-ff680w-off.png"), .copy("Resources/epson-ff680w-ready.png"),
                     .copy("Resources/epson-ff640-off.png"), .copy("Resources/epson-ff640-ready.png"),
@@ -39,7 +42,7 @@ let package = Package(
                           dependencies: ["PhastPhotoScanner", "PhastPhotoPipeline", "PhastPhotoImaging", "PhastPhotoVision"]),
         .testTarget(name: "PhastPhotoProtocolTests", dependencies: ["PhastPhotoProtocol"]),
         .target(name: "PhastPhotoTesting", dependencies: ["PhastPhotoProtocol", "PhastPhotoScanner"]),
-        .testTarget(name: "PhastPhotoScannerTests", dependencies: ["PhastPhotoScanner", "PhastPhotoProtocol", "PhastPhotoTesting"]),
+        .testTarget(name: "PhastPhotoScannerTests", dependencies: ["PhastPhotoWiFi", "PhastPhotoScanner", "PhastPhotoProtocol", "PhastPhotoTesting"]),
         .testTarget(name: "PhastPhotoTestingTests", dependencies: ["PhastPhotoTesting", "PhastPhotoScanner", "PhastPhotoProtocol"]),
         .testTarget(name: "PhastPhotoImagingTests", dependencies: ["PhastPhotoImaging"]),
         .testTarget(name: "PhastPhotoVisionTests", dependencies: ["PhastPhotoVision", "PhastPhotoImaging"]),
@@ -53,11 +56,13 @@ let package = Package(
 #if os(Windows)
 // Reuse the portable session and scan loop without Apple's transport frameworks.
 if let scanner = package.targets.first(where: { $0.name == "PhastPhotoScanner" }) {
-    scanner.dependencies = ["PhastPhotoProtocol"]
-    scanner.exclude = ["DriverKitPipes.swift", "NetworkTransport.swift", "WiFiScanButton.swift", "WiFiStartRegistration.swift",
-                       "ScannerDiscovery.swift",
-                       "ScannerHealthReader.swift", "SubnetProbe.swift", "TransportChoice.swift",
-                       "USBTransport.swift", "ScannerWatch.swift", "PrintAssembler.swift", "RawSpool.swift"]
+    scanner.dependencies = ["PhastPhotoWiFi", "PhastPhotoProtocol"]
+    scanner.exclude = ["DriverKitPipes.swift", "TransportChoice.swift", "USBTransport.swift"]
+}
+if let wifi = package.targets.first(where: { $0.name == "PhastPhotoWiFi" }) {
+    wifi.exclude = ["NetworkTransport.swift", "WiFiScanButton.swift", "WiFiStartRegistration.swift",
+                    "ScannerDiscovery.swift", "ScannerHealthReader.swift", "SubnetProbe.swift",
+                    "ScannerWatch.swift", "PrintAssembler.swift", "RawSpool.swift"]
 }
 package.targets += [
     .target(name: "CStartSockets", path: "Tools/CStartSockets", linkerSettings: [.linkedLibrary("Ws2_32")]),

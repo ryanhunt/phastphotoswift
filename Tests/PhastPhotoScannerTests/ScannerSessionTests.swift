@@ -3,7 +3,7 @@ import os
 import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
-@testable import PhastPhotoScanner
+@testable import PhastPhotoWiFi
 
 /// Collects pages from a `@Sendable` callback.
 final class PageLog: Sendable {

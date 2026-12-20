@@ -3,6 +3,7 @@ import Network
 import PhastPhotoTesting
 import Testing
 
+@testable import PhastPhotoWiFi
 @testable import PhastPhotoScanner
 
 /// A loopback TCP server that sends `greeting` (possibly nothing) to each client and keeps the connection open.
