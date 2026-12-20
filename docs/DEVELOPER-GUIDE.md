@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.10**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.11**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.10")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.11")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -405,7 +405,7 @@ wire evidence, independent of permission, current availability and `isTested`.
 | Model and transport | Capability | Evidence and outstanding checks |
 |---|---|---|
 | FF-680W Wi-Fi | `.registeredWiFi` | [Mac duplex run](PROTOCOL.md#wi-fi-start-ff-680w), Windows capture. Check iOS delivery with only Local Network access. |
-| FF-680W USB | `.usbInterrupt` | Windows and Mac report, Mac duplex. Existing iPad bulk tests do not cover interrupt reads. |
+| FF-680W USB | `.usbInterrupt` | Windows, Mac and [M1 iPad Pro](PROTOCOL.md#start-on-ipados) report. Mac and iPad duplex verified. |
 | FF-640 USB | `.experimentalUSB` | [Epson documents a button](https://files.support.epson.com/docid/cpd5/cpd50895.pdf#page=55). Verify the descriptor, report and a duplex scan before relying on it. |
 | FF-640 Wi-Fi | `.unavailable` | USB scanner. |
 | Other 79 listed models, either transport | `.unverified` | No confirmed matching press trace. An Epson button assignment or a shared USB ID alone cannot establish the wire format. |
@@ -442,8 +442,9 @@ unverified on firmware. Claim and restore compare the current value, check the d
 write once and verify. SNMP v1 cannot make this atomic. Avoid concurrent edits. If the result is
 uncertain, read again before deciding what to do. Never restore automatically during cleanup.
 
-For M-series iPads, embed [driver build 23](../Drivers/PhastPhotoUSBDriver/README.md) with the
-existing entitlements. Choose one fresh `USBTransport.Attachment` and inspect its `startCapability`.
+For M-series iPads, embed [driver build 24](../Drivers/PhastPhotoUSBDriver/README.md) with the
+existing entitlements. Reconnect the USB cable after updating the driver. Build 23 can crash on a press.
+Choose one fresh `USBTransport.Attachment` and inspect its `startCapability`.
 A changed registry ID requires fresh selection. Arming sends no bulk command.
 
 ```swift

@@ -34,14 +34,15 @@ calls defined in `Sources/CPhastPhotoDriverKit/include/PhastPhotoUSBProtocol.h`:
 | button poll | | ready flag and eight report bytes |
 | button cancel | | discards any result and aborts a pending interrupt read |
 
-Rebuild and embed driver build 23 or later for button calls. No entitlement changes are needed. The
-older hardware checks above cover bulk operation only. The driver requires interrupt IN `0x83` with
+Rebuild and embed driver build 24 or later for button calls. No entitlement changes are needed.
+Reconnect USB after updating the host. A connected scanner can keep the old driver active.
+Build 23 crashed on interrupt completion. See [the iPadOS hardware run](../../docs/PROTOCOL.md#start-on-ipados). The driver requires interrupt IN `0x83` with
 eight-byte packets. This matches the FF-680W capture. FF-640 descriptors and reports remain unverified.
 A missing endpoint leaves bulk scanning available and the button call returns unsupported.
 
 Arm before any bulk command. Poll checks the completion of that one USB request. It never waits for
 a press or sends a scanner command. The app must rearm after consuming a report. Cancellation and
-disconnect invalidate the read generation before aborting the interrupt pipe, so late completions
+disconnect clear the retained completion action before aborting the interrupt pipe, so late completions
 cannot deliver an old report to a new listener. The interrupt read never takes the bulk transfer guard.
 
 Transfers are at most 1 MiB, the block size the session asks the scanner for. One app connection at a time:

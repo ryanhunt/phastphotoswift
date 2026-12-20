@@ -18,7 +18,7 @@
 	<string>1.0</string>
 	<!-- a kernel-style version: a build number like 3433099.287482533 stops the driver loading -->
 	<key>CFBundleVersion</key>
-	<string>23</string>
+	<string>24</string>
 	<key>OSBundleUsageDescription</key>
 	<string>Scans with an Epson scanner connected by USB: the FastFoto FF-680W, and other ESC/I-2 models (untested).</string>
 	<key>IOKitPersonalities</key>

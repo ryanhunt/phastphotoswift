@@ -265,6 +265,26 @@ On 19 Dec 2026 (macOS 27.2.1), `phastphoto --usb scan --on-start --preset docume
 `01 01 00 00 00 00 00 00` on two separate runs. One press scanned one sheet and a second run scanned
 two sheets from one press. ImageIO decoded the six JPEGs. Both runs released the interface.
 
+### Start on iPadOS
+
+On 21 Dec 2026 an M1 iPad Pro with iPadOS 27.3 and development-signed driver build 24
+received the FF-680W report `01 01 00 00 00 00 00 00` before any bulk command. One empty-feeder
+press completed and released USB. Cancelling a second wait released USB. After rearming,
+one physical Start scanned two sheets over the same attachment. ImageIO decoded A and B of
+both sheets in memory. No images were saved. Unplugging while armed ended the wait with a
+connection error. After reconnect the old attachment failed, then fresh enumeration and a
+new press delivered the same report. Cancelling another pending read allowed a manual
+duplex scan immediately afterwards. Both sides decoded and USB was released. No physical
+Stop report was verified.
+
+To repeat, launch the USB harness with `--usb-start-check`. Add `--listen-once` to arm without
+feeding when exactly one FF-680W is the only attachment. Refresh after a replug. The harness
+writes status lines to `Documents/start-check.txt`. Use spare sheets for the duplex checks.
+
+Build 23 released the action after submission. The completion callback asserted in
+`OSAction::GetReference()`. The original driver stayed active across an in-place update until
+USB was reconnected. Build 24 retains the action and checks identity without reference storage.
+
 ### What Epson's software does on Windows (USB capture)
 
 Recorded with USBPcap and Wireshark on 11 Dec 2026: Windows 11, firmware 18.60, Epson Scan 2 6.7.71, Epson Event

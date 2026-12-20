@@ -5,7 +5,7 @@ public enum StartCapability: Sendable, Equatable {
     case unavailable
     /// Try the FF-680W interrupt format. No matching report has been captured yet.
     case experimentalUSB
-    /// Start seen on desktop USB. Stop during a scan remains unconfirmed.
+    /// Start seen on Windows, macOS and iPadOS over USB. Stop during a scan remains unconfirmed.
     case usbInterrupt
     /// NetScanMonitor v3 with the scanner's saved receiver name.
     case registeredWiFi

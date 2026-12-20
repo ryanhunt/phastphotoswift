@@ -51,8 +51,9 @@ struct PhastPhotoUSBDriver_IVars {
     IOUserClient *owner = nullptr; // identity only, cleared on client Stop
     IOUSBHostPipe *buttonPipe = nullptr;
     IOBufferMemoryDescriptor *report = nullptr;
-    uint64_t generation = 0;
-    bool pending = false;
+    // Keep the local OSAction alive through completion. A returned proxy can have
+    // no reference storage after release (GetReference asserted on iPadOS 27.3).
+    OSAction *pending = nullptr;
     IOReturn result = kIOReturnSuccess;
     bool opened = false;
     // set by Stop, read by transfers running on the user client's queue
@@ -94,6 +95,7 @@ void PhastPhotoUSBDriver::free()
 {
     if (ivars) {
         if (ivars->buttonLock) IOLockFree(ivars->buttonLock);
+        OSSafeReleaseNULL(ivars->pending);
         OSSafeReleaseNULL(ivars->report);
         OSSafeReleaseNULL(ivars->buttonPipe);
         OSSafeReleaseNULL(ivars->outBuffer);
@@ -151,10 +153,9 @@ kern_return_t IMPL(PhastPhotoUSBDriver, Start)
 // late completion after a nonblocking abort can never write into its successor's report.
 static kern_return_t cancelButton(PhastPhotoUSBDriver_IVars *state)
 {
-    ++state->generation;
     OSSafeReleaseNULL(state->report);
     if (!state->pending) return kIOReturnSuccess;
-    state->pending = false;
+    OSSafeReleaseNULL(state->pending);
     return state->buttonPipe->Abort(0, kIOReturnAborted, nullptr);
 }
 
@@ -276,8 +277,9 @@ kern_return_t PhastPhotoUSBDriver::ResetDevice()
 void IMPL(PhastPhotoUSBDriver, ButtonComplete)
 {
     IOLockLock(ivars->buttonLock);
-    if (*static_cast<uint64_t *>(action->GetReference()) == ivars->generation && ivars->pending) {
-        ivars->pending = false;
+    // Ignore a late callback for a cancelled read. Never dereference its action.
+    if (ivars->pending && action == ivars->pending) {
+        OSSafeReleaseNULL(ivars->pending);
         ivars->result = (status == kIOReturnSuccess && actualByteCount != 8) ? kIOReturnUnderrun : status;
     }
     IOLockUnlock(ivars->buttonLock);
@@ -298,15 +300,17 @@ kern_return_t PhastPhotoUSBDriver::Button(IOUserClient *client, uint64_t selecto
             ret = kIOReturnBusy;
         } else {
             OSAction *action = nullptr;
-            ret = CreateActionButtonComplete(sizeof(uint64_t), &action);
+            ret = CreateActionButtonComplete(0, &action);
             if (ret == kIOReturnSuccess) {
-                *static_cast<uint64_t *>(action->GetReference()) = ++ivars->generation;
                 ret = ivars->interface->CreateIOBuffer(kIOMemoryDirectionInOut, 8, &ivars->report);
                 if (ret == kIOReturnSuccess) ret = ivars->report->SetLength(8);
                 if (ret == kIOReturnSuccess) ret = ivars->buttonPipe->AsyncIO(ivars->report, 8, action, 0);
-                if (ret == kIOReturnSuccess) ivars->pending = true;
-                else OSSafeReleaseNULL(ivars->report);
-                action->release();
+                if (ret == kIOReturnSuccess) {
+                    ivars->pending = action;
+                } else {
+                    OSSafeReleaseNULL(ivars->report);
+                    action->release();
+                }
             }
         }
     } else if (selector == kPPUSBSelectorButtonPoll && output) {
