@@ -9,6 +9,7 @@ import PhastPhotoProtocol
 /// `NSBonjourServices` to the Info.plist; sandboxed Mac apps need the `com.apple.security.network.client`
 /// entitlement.
 public actor NetworkTransport: ScannerTransport {
+    nonisolated let startSerial: String?
     public nonisolated let endpoint: NWEndpoint
     /// Longest wait for a connection or for any one reply.
     public nonisolated let timeout: Duration
@@ -24,6 +25,12 @@ public actor NetworkTransport: ScannerTransport {
 
     /// - Parameter endpoint: a Bonjour service from ``ScannerDiscovery`` or a host and port.
     public init(endpoint: NWEndpoint, timeout: Duration = .seconds(60), pollInterval: Duration = .milliseconds(50)) {
+        self.init(startEndpoint: endpoint, serial: nil, timeout: timeout, pollInterval: pollInterval)
+    }
+
+    init(startEndpoint endpoint: NWEndpoint, serial: String?, timeout: Duration = .seconds(60),
+         pollInterval: Duration = .milliseconds(50)) {
+        self.startSerial = serial
         self.endpoint = endpoint
         self.timeout = timeout
         self.pollInterval = pollInterval

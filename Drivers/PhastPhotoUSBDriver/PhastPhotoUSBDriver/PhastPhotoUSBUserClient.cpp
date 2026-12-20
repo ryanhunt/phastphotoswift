@@ -121,6 +121,14 @@ kern_return_t PhastPhotoUSBUserClient::ExternalMethod(uint64_t selector, IOUserC
         return ret;
     }
 
+    case kPPUSBSelectorButtonStart:
+    case kPPUSBSelectorButtonCancel:
+        return driver->Button(this, selector, nullptr);
+    case kPPUSBSelectorButtonPoll:
+        if (!args->scalarOutput || args->scalarOutputCount < 2) return kIOReturnBadArgument;
+        args->scalarOutputCount = 2;
+        return driver->Button(this, selector, args->scalarOutput);
+
     case kPPUSBSelectorReset:
         return driver->ResetDevice();
 

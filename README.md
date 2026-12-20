@@ -1,13 +1,13 @@
 # phastphotoswift
 
-**Version 0.5.9** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
+**Version 0.5.10** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
 
 Use this Swift package to scan photos and documents with an Epson FastFoto FF-680W.
 Your app controls the scanner and provides the user interface.
 
 ## What you can do
 
-- Find the scanner and register a Mac to receive a press of the Start button.
+- Find a scanner and wait for its Start button. [iPhone and iPad tests are pending](docs/DEVELOPER-GUIDE.md#foreground-start-on-ios-18-and-ipados-18).
 - Scan a stack of photos or documents. The scanner can crop and straighten each sheet.
 - Read text on the back of a photo, find duplicate photos and save enhanced copies.
 - Check the firmware, sheet count and roller wear. Set the sleep and power-off timers.

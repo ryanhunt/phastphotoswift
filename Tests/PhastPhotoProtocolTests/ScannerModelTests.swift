@@ -3,6 +3,17 @@ import Testing
 @testable import PhastPhotoProtocol
 
 @Suite struct ScannerModelTests {
+    @Test func startEvidenceIsTransportSpecific() {
+        #expect(ScannerModel.ff680w.startCapability(over: .wifi) == .registeredWiFi)
+        #expect(ScannerModel.ff680w.startCapability(over: .usb) == .usbInterrupt)
+        #expect(ScannerModel.ff640.startCapability(over: .wifi) == .unavailable)
+        #expect(ScannerModel.ff640.startCapability(over: .usb) == .experimentalUSB)
+        for model in ScannerModel.all where model != .ff640 && model != .ff680w {
+            #expect(model.startCapability(over: .wifi) == .unverified)
+            #expect(model.startCapability(over: .usb) == .unverified)
+        }
+    }
+
     @Test func onlyTheFF680WIsTested() {
         #expect(ScannerModel.all.first == .ff680w)
         #expect(ScannerModel.all.filter(\.isTested) == [.ff680w])
@@ -63,10 +74,12 @@ import Testing
         let info = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil) as? [String: Any])
         let personalities = try #require(info["IOKitPersonalities"] as? [String: [String: Any]])
         let ff = try #require(personalities["PhastPhotoUSBDriver"])
+        let ff640 = try #require(personalities["PhastPhotoUSBDriverFF640"])
+        #expect(ff640["idProduct"] as? Int == ScannerModel.ff640.usbProductID)
         let others = try #require(personalities["PhastPhotoUSBDriverESCI2"])
         #expect(ff["idProduct"] as? Int == ScannerModel.ff680w.usbProductID)
-        #expect(others["idProductArray"] as? [Int] == Array(ScannerModel.usbProductIDs.dropFirst()))
-        for personality in [ff, others] {
+        #expect(others["idProductArray"] as? [Int] == Array(ScannerModel.usbProductIDs.dropFirst(2)))
+        for personality in [ff, ff640, others] {
             #expect(personality["idVendor"] as? Int == ScannerModel.epsonVendorID)
             #expect(personality["bInterfaceNumber"] as? Int == 0 && personality["bConfigurationValue"] as? Int == 1)
         }

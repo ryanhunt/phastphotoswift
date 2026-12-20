@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import os
 import PhastPhotoProtocol
 import PhastPhotoTesting
 import Testing
@@ -75,7 +76,8 @@ private actor FakePipes: USBPipes {
     private(set) var buttonReads = 0
     func press(_ packets: [Data]) { buttonPackets += packets }
     /// The queued packets, then a wait that only cancelling ends, as a real interrupt read waits for a press.
-    func readButton() async throws -> Data {
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data {
+        onReady()
         buttonReads += 1
         if !buttonPackets.isEmpty { return buttonPackets.removeFirst() }
         try await Task.sleep(for: .seconds(3600))
@@ -199,19 +201,46 @@ private func transport(over pipes: FakePipes) -> USBTransport {
         }
         replies.append(Self.reply("FIN x0000000"))
         let pipes = FakePipes(replies: replies)
-        await pipes.press([Data([1, 1, 0, 0, 0, 0, 0, 0])])
+        let start = Data([1, 1, 0, 0, 0, 0, 0, 0])
+        await pipes.press([Data([2, 0, 0, 0, 0, 0, 0, 0]), start, start])
         let usb = transport(over: pipes)
-        try await usb.open()
-        try await usb.waitForStart()
         let log = PageLog()
-        let summary = try await ScannerSession.withSession(transport: usb, requiredModel: .unchecked) { session in
-            try await session.scan(.documentDefaults) { log.append($0) }
+        let ready = OSAllocatedUnfairLock(initialState: 0)
+        let events = OSAllocatedUnfairLock(initialState: [ScanButtonEvent]())
+        let summary = try await usb.withStart(onReady: { ready.withLock { $0 += 1 } },
+                                              onEvent: { event in events.withLock { $0.append(event) } }) { supplied in
+            #expect(supplied === usb)
+            #expect(await pipes.events.isEmpty)
+            return try await ScannerSession.withSession(transport: supplied, requiredModel: .unchecked) { session in
+                try await session.scan(.documentDefaults) { log.append($0) }
+            }
         }
+        #expect(ready.withLock { $0 } == 1)
+        #expect(events.withLock { $0 } == [.stop, .start])
         #expect(summary.pageCount == 4)
         #expect(log.all.map(\.side) == [.a, .b, .a, .b])
         #expect(log.all.map(\.index) == [0, 0, 1, 1])
-        #expect(await pipes.buttonReads == 1)
-        #expect(await pipes.events.last == .release)
+        #expect(await pipes.buttonReads == 2)
+        #expect(await pipes.events.filter { $0 == .release }.count == 1)
+    }
+
+    @Test func manualTakeoverAfterCancellationAndFailedBatch() async throws {
+        let pipes = FakePipes()
+        let usb = transport(over: pipes)
+        let wait = Task {
+            try await usb.withStart(onReady: {}, onEvent: { _ in }) { _ in Issue.record("Unexpected Start") }
+        }
+        #expect(try await eventually { await pipes.buttonReads == 1 })
+        wait.cancel()
+        await #expect(throws: CancellationError.self) { try await wait.value }
+        #expect(await pipes.events == [.release])
+        try await usb.open()
+        await usb.close()
+        await pipes.press([Data([1, 1, 0, 0, 0, 0, 0, 0])])
+        await #expect(throws: ScannerError.self) {
+            try await usb.withStart(onReady: {}, onEvent: { _ in }) { _ in throw ScannerError.timedOut }
+        }
+        #expect(await pipes.events == [.release, .release, .release])
     }
 
     @Test func waitingForStartCanBeCancelled() async throws {

@@ -3,10 +3,12 @@ import PhastPhotoProtocol
 
 /// The registry holds one receiver name. None of these errors include that private name.
 public enum WiFiStartRegistrationError: Error, LocalizedError, Equatable {
+    case targetChanged
     case invalidName, invalidResponse, destinationChanged, rejected, unverified, notRegistered
 
     public var errorDescription: String? {
         switch self {
+        case .targetChanged: "The scanner no longer matches the selected device."
         case .invalidName: "Choose a Wi-Fi Start name of 1–15 printable ASCII characters without parentheses."
         case .invalidResponse: "The scanner did not report a valid Wi-Fi Start destination."
         case .destinationChanged: "The Wi-Fi Start destination differs from the expected one. Check it before replacing it."
@@ -30,6 +32,7 @@ extension WiFiScanButton {
     /// Read the stored name exactly. Only an empty OCTET STRING means unregistered.
     public func startDestination() async throws -> String? {
         let host = try await ScannerHealthReader.resolveHost(of: endpoint, timeout: .seconds(5))
+        if expectedSerialNumber != nil { try await verifyTarget(host: host) }
         return try await Self.destination(host: host)
     }
 
@@ -53,13 +56,37 @@ extension WiFiScanButton {
     /// actual product at the resolved address before writing. A scan lock is only needed for INFO.
     public func claim(replacing previous: String? = nil) async throws {
         try StartRegistration.validate(receiverName)
+        try await changeDestination(to: receiverName, replacing: previous)
+    }
+
+    /// Explicit user action only. Restore the exact former receiver or request an empty
+    /// slot (nil, firmware acceptance unverified). Never call automatically on cancellation.
+    /// SNMP v1 has no atomic compare-and-set. Coordinate edits with other users.
+    public func restore(previous: String?) async throws {
+        try StartRegistration.validate(receiverName)
+        try await changeDestination(to: previous, replacing: receiverName)
+    }
+
+    private func changeDestination(to name: String?, replacing previous: String?) async throws {
         try Task.checkCancellation()
         let host = try await ScannerHealthReader.resolveHost(of: endpoint, timeout: .seconds(5))
         let client = Self.pairingClient(host)
         defer { Task { await client.close() } }
-        try await StartRegistration.claim(receiverName, replacing: previous, using: client) {
-            let transport = NetworkTransport(host: host, timeout: .seconds(5))
-            try await ScannerSession.withSession(transport: transport, requiredModel: "FF-680W") { _ in }
+        try await StartRegistration.replace(name, replacing: previous, using: client) {
+            try await verifyTarget(host: host)
+        }
+    }
+
+    func verifyTarget(host: String) async throws {
+        let transport = NetworkTransport(host: host, timeout: .seconds(5))
+        try await ScannerSession.withSession(transport: transport, requiredModel: "FF-680W") { session in
+            try Self.checkSerial(expectedSerialNumber, actual: try await session.info().serialNumber)
+        }
+    }
+
+    static func checkSerial(_ expected: String?, actual: String?) throws {
+        if let expected, expected.isEmpty || expected != actual {
+            throw WiFiStartRegistrationError.targetChanged
         }
     }
 }
@@ -97,9 +124,9 @@ enum StartRegistration {
         guard try await read(using: client) == name else { throw WiFiStartRegistrationError.notRegistered }
     }
 
-    static func claim(_ name: String, replacing previous: String?, using client: any StartRegistrationClient,
-                      verifyModel: () async throws -> Void) async throws {
-        try validate(name)
+    static func replace(_ name: String?, replacing previous: String?, using client: any StartRegistrationClient,
+                        verifyModel: () async throws -> Void) async throws {
+        if let name { try validate(name) }
         let current = try await read(using: client)
         guard current != name else { return }
         guard current == previous else { throw WiFiStartRegistrationError.destinationChanged }
@@ -108,7 +135,7 @@ enum StartRegistration {
         guard try await read(using: client) == previous else { throw WiFiStartRegistrationError.destinationChanged }
         try Task.checkCancellation()
         do {
-            let response = try await client.setDestination(name)
+            let response = try await client.setDestination(name ?? "")
             guard response.errorStatus == 0 else { throw WiFiStartRegistrationError.rejected }
             guard try destination(response) == name else { throw WiFiStartRegistrationError.unverified }
         } catch ScannerError.timedOut {
@@ -118,6 +145,10 @@ enum StartRegistration {
         } catch {
             throw WiFiStartRegistrationError.unverified
         }
-        guard (try? await read(using: client)) == name else { throw WiFiStartRegistrationError.unverified }
+        do {
+            guard try await read(using: client) == name else { throw WiFiStartRegistrationError.unverified }
+        } catch {
+            throw WiFiStartRegistrationError.unverified
+        }
     }
 }

@@ -21,6 +21,10 @@ enum {
     /// Resets the device (like replugging the cable). The driver instance is torn down and matched again,
     /// so the client must close its connection and open a new one.
     kPPUSBSelectorReset = 2,
+    /// Queue one interrupt transfer. Poll returns [ready (0 or 1), eight report bytes].
+    kPPUSBSelectorButtonStart = 3,
+    kPPUSBSelectorButtonPoll = 4,
+    kPPUSBSelectorButtonCancel = 5,
 };
 
 #endif

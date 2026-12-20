@@ -18,6 +18,18 @@ public enum Documents {
             guard let scanner = try await ScannerDiscovery.firstScanner() else { throw Failure.noScanner }
             transport = NetworkTransport(endpoint: scanner.endpoint)
         }
+        try await scan(transport: transport, into: folder)
+    }
+
+    /// One foreground batch on an already registered FF-680W. Pass the selected device's INFO serial.
+    public static func scanOnStart(scanner: DiscoveredScanner, serial: String, into folder: URL) async throws {
+        let button = WiFiScanButton(endpoint: scanner.endpoint, expectedSerialNumber: serial)
+        try await button.withStart(discovery: .unicastOnly) { transport in
+            try await scan(transport: transport, into: folder)
+        }
+    }
+
+    private static func scan(transport: NetworkTransport, into folder: URL) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try await ScannerSession.withSession(transport: transport) { session in
             let capabilities = try await session.scannerCapabilities()

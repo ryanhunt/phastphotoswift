@@ -43,7 +43,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Maintenance changes | PLAN 11.6 | Both package timer setters verified and original settings restored over USB and Wi-Fi. Roller reset tested only in simulation. |
 | USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans, 600 dpi, a 27-sheet stack, Ctrl-C, recovery after a session killed mid-page, and unplugging mid-scan |
 | USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi duplex (6 MB/s); unplugging mid-scan (fails at once, no jam, next scan fine); transfer timeouts honoured; a USB reset not yet tried **[HW]** |
-| Scan button on macOS | PLAN 13.1 | One Start press scanned a duplex stack over [USB](DEVELOPER-GUIDE.md#the-scan-button-over-usb) and [Wi-Fi](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi) in separate FF-680W hardware tests. USB button support on iPadOS remains open. |
+| Scan button on macOS | PLAN 13.1 | One Start press scanned a duplex stack over [USB](DEVELOPER-GUIDE.md#the-scan-button-over-usb) and [Wi-Fi](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi) in separate FF-680W hardware tests. Verify the foreground Wi-Fi and DriverKit paths on iOS and iPadOS. |
 | Simulated scanner for apps' tests | — | Done (`PhastPhotoTesting`: `SimulatedScanner`, `SimulatedTransport`, `SimulatedPrint`) |
 | Other ESC/I-2 models (not in ffscan) | — | Code only, **untested**. `ScannerModel` (selected feeders from SANE’s epsonds plus the FF-640), discovery (`ModelFilter.supported`, the default), the session's model check (`ModelRequirement.listed`), `#BSZ` per model, `noDocumentFeeder`, USB on a Mac (every listed product ID, interface and endpoints from the descriptors) and on an iPad (second driver personality, `idProductArray`). No model but the FF-680W tried **[HW]** |
 | FastFoto import | 8.1 | Done (`FastFotoImport`) |
@@ -395,7 +395,7 @@ real Vision on macOS (back text read, blank backs dropped, a repeated print flag
 
 ## Later (not understood, or needs hardware we don't have)
 
-- **USB buttons** on iPadOS and the FF-680W Stop button during acquisition.
+- **Verify USB buttons** on iPadOS and the FF-680W Stop button during acquisition.
 - **TLS network path** (`ESNWInterface`).
 
 ## Known limitations

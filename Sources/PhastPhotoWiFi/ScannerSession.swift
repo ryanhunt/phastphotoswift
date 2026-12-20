@@ -41,7 +41,7 @@ public actor ScannerSession {
         case listed
         /// This `#PRD` only, such as `"FF-680W"`.
         case exactly(String)
-        /// No check, and no `INFO` while opening.
+        /// Skip model validation. A pinned Wi-Fi Start serial still requires `INFO`.
         case unchecked
 
         public init(stringLiteral value: String) { self = .exactly(value) }
@@ -111,9 +111,18 @@ public actor ScannerSession {
         do {
             try await enterControlMode()
             isOpen = true
-            if requiredModel != .unchecked {
+            // DHCP may have reassigned the address while waiting for a press.
+            #if canImport(Network)
+            let startSerial = (transport as? NetworkTransport)?.startSerial
+            #else
+            let startSerial: String? = nil
+            #endif
+            if requiredModel != .unchecked || startSerial != nil {
                 let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
                 guard requiredModel.accepts(info.productName) else { throw ScannerError.unsupportedModel(info.productName) }
+                #if canImport(Network)
+                try WiFiScanButton.checkSerial(startSerial, actual: info.serialNumber)
+                #endif
                 cachedInfo = info
             }
         } catch {

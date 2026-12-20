@@ -4,22 +4,45 @@ import os
 import PhastPhotoProtocol
 
 /// Listen for one FF-680W Start press over Wi-Fi. Listening checks the stored name.
-/// Only an explicit call to ``claim(replacing:)`` changes the scanner's registration.
+/// Only explicit claim and restore calls change the scanner's registration.
 public struct WiFiScanButton: Sendable {
     public let endpoint: NWEndpoint
 
     public let receiverName: String
 
-    public init(endpoint: NWEndpoint, receiverName: String = WiFiScanButton.localReceiverName) {
+    /// Pin a remembered scanner by its INFO serial number, including after DHCP changes.
+    public let expectedSerialNumber: String?
+
+    public init(endpoint: NWEndpoint, receiverName: String = WiFiScanButton.localReceiverName,
+                expectedSerialNumber: String? = nil) {
+        self.expectedSerialNumber = expectedSerialNumber
         self.receiverName = receiverName
         self.endpoint = endpoint
+    }
+
+    public enum Discovery: Sendable {
+        /// Only unicast SNMP, UDP replies and TCP. No multicast entitlement needed.
+        case unicastOnly
+        /// Also join the scanner announcement group. Requires multicast permission on iOS.
+        case multicastAndUnicast
+
+        #if os(iOS)
+        public static let platformDefault = Self.unicastOnly
+        #else
+        public static let platformDefault = Self.multicastAndUnicast
+        #endif
+
+        func makeGroup(_ create: () throws -> NWConnectionGroup) rethrows -> NWConnectionGroup? {
+            self == .unicastOnly ? nil : try create()
+        }
     }
 
     /// Wait for Start, run the caller's scan on the supplied transport, then stop listening.
     /// If multicast is filtered, also watch the FF-680W's UDP listener using read-only SNMP.
     /// Pass the previous onTransaction value for this scanner to speed up the next press.
     /// Without multicast this is an estimate, since several replies can be in flight at once.
-    public func withStart<Result: Sendable>(lastTransaction: UInt16? = nil,
+    public func withStart<Result: Sendable>(discovery mode: Discovery = .platformDefault,
+                                           lastTransaction: UInt16? = nil,
                                            onTransaction: @escaping @Sendable (UInt16) -> Void = { _ in },
                                            onReady: @Sendable () -> Void = {},
                                            scan: @escaping @Sendable (NetworkTransport) async throws -> Result) async throws -> Result {
@@ -28,6 +51,12 @@ public struct WiFiScanButton: Sendable {
         let host = NWEndpoint.Host.ipv4(scanner)
         let name = receiverName
         try await Self.requireRegistration(host: "\(scanner)", name: name)
+        if expectedSerialNumber != nil { try await verifyTarget(host: "\(scanner)") }
+        if mode == .unicastOnly {
+            let probe = SNMPClient(host: "\(scanner)", community: "public", timeout: .seconds(1))
+            defer { Task { await probe.close() } }
+            _ = try Self.portOpen(await probe.exchange(.getRequest, oids: [Self.eventPortOID]))
+        }
         let port = NWEndpoint.Port(rawValue: EpsonPushScan.port)!
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(local), port: port)
@@ -49,36 +78,45 @@ public struct WiFiScanButton: Sendable {
             default: break
             }
         }
-        let discovery = try Self.multicast(scanner: scanner, interface: interface, announce: announce,
-                                           report: { Self.trace($0) }) { id in
-            state.withLock { $0.record(id, multicast: true) }
+        let discovery = try mode.makeGroup {
+            try Self.multicast(scanner: scanner, interface: interface, announce: announce,
+                               report: { Self.trace($0) }) { id in
+                state.withLock { $0.record(id, multicast: true) }
+            }
         }
-        defer { discovery.cancel() }
+        defer { discovery?.cancel() }
         try await Self.start(listener, queue: queue, incoming: incoming)
-        try await Self.start(discovery, queue: queue, announcements: announce)
+        if let discovery {
+            try await Self.start(discovery, queue: queue, announcements: announce)
+        } else {
+            announce.finish()
+        }
+        try Task.checkCancellation()
 
         let (starts, start) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let (ends, end) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
         defer { start.finish(); end.finish() }
-        Self.trace("listening on \(interface.name), UDP and TCP \(port.rawValue), paired name read")
+        Self.trace("listening on \(interface.name), \(mode), TCP \(port.rawValue), paired name read")
         onReady()
         return try await withThrowingTaskGroup(of: Result?.self) { group in
-            group.addTask {
-                try await Self.advertise(announcements, host: host, port: port, local: local, name: name, queue: queue)
-                return nil
+            if mode == .multicastAndUnicast {
+                group.addTask {
+                    try await Self.advertise(announcements, host: host, port: port, local: local, name: name, queue: queue)
+                    return nil
+                }
             }
             group.addTask {
-                await Self.watchPort(scanner: scanner, local: local, name: name, queue: queue,
-                                     lastTransaction: lastTransaction, state: state, claimed: claimed)
+                try await Self.watchPort(required: mode == .unicastOnly, scanner: scanner, local: local, name: name, queue: queue,
+                                         lastTransaction: lastTransaction, state: state, claimed: claimed)
                 return nil
             }
             group.addTask {
                 try await Self.serve(connections, queue: queue, start: start, end: end, announced: {
                     state.withLock { $0.recent }
                 }) { job in
+                    // Another app can claim Start between JobList and PushScan.
+                    try await Self.requireRegistration(host: "\(scanner)", name: name)
                     if job == .writeJob {
-                        // Another app can claim Start while this listener is waiting.
-                        try await Self.requireRegistration(host: "\(scanner)", name: name)
                         _ = claimed.claim()
                     }
                     let transport = NetworkTransport(host: "\(scanner)", timeout: .seconds(3))
@@ -93,7 +131,8 @@ public struct WiFiScanButton: Sendable {
                     try Task.checkCancellation()
                     let result: Result
                     do {
-                        result = try await scan(NetworkTransport(host: "\(scanner)"))
+                        let target = NWEndpoint.hostPort(host: host, port: NWEndpoint.Port(rawValue: ISPacket.port)!)
+                        result = try await scan(NetworkTransport(startEndpoint: target, serial: expectedSerialNumber))
                     } catch {
                         if !Task.isCancelled { try? await Self.waitForEnd(ends) }
                         throw error
@@ -281,13 +320,22 @@ public struct WiFiScanButton: Sendable {
         mutating func exhausted() { first &+= Self.width }
     }
 
-    private static func watchPort(scanner: IPv4Address, local: IPv4Address, name: String, queue: DispatchQueue,
+    static func portOpen(_ pdu: SNMPPDU) throws -> Bool {
+        if isDiscovering(pdu) { return true }
+        guard pdu.kind == .getResponse, pdu.errorStatus == SNMPPDU.noSuchName else {
+            throw ScannerError.connectionFailed("Unexpected Wi-Fi Start SNMP response.")
+        }
+        return false
+    }
+
+    private static func watchPort(required: Bool, scanner: IPv4Address, local: IPv4Address, name: String, queue: DispatchQueue,
                                   lastTransaction: UInt16?, state: OSAllocatedUnfairLock<DiscoveryState>,
-                                  claimed: OnceFlag) async {
+                                  claimed: OnceFlag) async throws {
         let client = SNMPClient(host: "\(scanner)", port: SNMP.port, community: "public", timeout: .milliseconds(500))
+        defer { Task { await client.close() } }
         func open() async throws -> Bool {
             let pdu = try await client.exchange(.getRequest, oids: [eventPortOID])
-            return isDiscovering(pdu)
+            return try portOpen(pdu)
         }
         var window = DiscoveryWindow()
         while !claimed.isClaimed && !Task.isCancelled {
@@ -322,13 +370,14 @@ public struct WiFiScanButton: Sendable {
                     window.exhausted()
                 }
             } catch ScannerError.timedOut {
+                if required && !claimed.isClaimed { throw ScannerError.timedOut }
                 trace("SNMP timeout, continuing to watch for Start")
             } catch {
+                if required && !claimed.isClaimed { throw error }
                 if !Task.isCancelled { trace("SNMP fallback stopped: \(error.localizedDescription)") }
                 break
             }
         }
-        await client.close()
     }
 
     private static func advertise(_ announcements: AsyncThrowingStream<EpsonPushScan.Announcement, Error>,
