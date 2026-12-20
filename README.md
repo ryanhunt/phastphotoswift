@@ -7,7 +7,7 @@ Your app controls the scanner and provides the user interface.
 
 ## What you can do
 
-- Use the FF-680W Start button on a Mac or on an M-series iPad over USB. [See the test results](docs/DEVELOPER-GUIDE.md#foreground-start-on-ios-18-and-ipados-18).
+- Use the FF-680W Start button over Wi-Fi on iPhone or Mac, or over USB on an M-series iPad or Mac. [See the test results](docs/DEVELOPER-GUIDE.md#foreground-start-on-ios-18-and-ipados-18).
 - Scan a stack of photos or documents. The scanner can crop and straighten each sheet.
 - Read text on the back of a photo, find duplicate photos and save enhanced copies.
 - Check the firmware, sheet count and roller wear. Set the sleep and power-off timers.

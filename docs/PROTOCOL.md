@@ -537,6 +537,21 @@ confirm the multicast packet layout and the three response names. They excluded 
 for the observed wire fields and job record. To record this exchange without changing the pairing, see the
 [Windows Wi-Fi capture runbook](WINDOWS-WIFI-START-CAPTURE.md).
 
+### Foreground Wi-Fi Start on iOS
+
+On 21 Dec 2026 the [Wi-Fi Start check](../Examples/WiFiStartCheck/README.md) ran in the
+foreground on an iPhone 15 Pro Max with iOS 27.3. The iOS 18 build linked PhastPhotoWiFi
+and PhastPhotoProtocol, without DriverKit or the multicast entitlement. It used Local Network
+access and declared `_scanner._tcp` for Bonjour. The phone discovered one FF-680W, checked
+its INFO identity, read a nonempty receiver and verified an explicitly confirmed temporary claim.
+
+The `.unicastOnly` watcher detected UDP 2968 through SNMP and responded directly. Each of two
+physical Start jobs completed JobList, JOBW, PushScan, JOBR, duplex acquisition and ScanEnd.
+The phone decoded four sides from two sheets, then two sides from one sheet. It discarded the
+images. Between batches, cancelling an armed listener released it and a fresh read still showed
+the phone's registration. After the second batch an explicit restore verified the original name.
+This run did not test clearing an empty slot, concurrent writers or two physical scanners.
+
 ## 4. Not covered yet
 
 - Over USB, Stop during a scan.

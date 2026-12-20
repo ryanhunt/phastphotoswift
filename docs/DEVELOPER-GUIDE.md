@@ -404,7 +404,7 @@ wire evidence, independent of permission, current availability and `isTested`.
 
 | Model and transport | Capability | Evidence and outstanding checks |
 |---|---|---|
-| FF-680W Wi-Fi | `.registeredWiFi` | [Mac duplex run](PROTOCOL.md#wi-fi-start-ff-680w), Windows capture. Check iOS delivery with only Local Network access. |
+| FF-680W Wi-Fi | `.registeredWiFi` | [iPhone 15 Pro Max, iOS 27.3](PROTOCOL.md#foreground-wi-fi-start-on-ios) and Mac duplex verified. Windows capture. No multicast entitlement on iPhone. |
 | FF-680W USB | `.usbInterrupt` | Windows, Mac and [M1 iPad Pro](PROTOCOL.md#start-on-ipados) report. Mac and iPad duplex verified. |
 | FF-640 USB | `.experimentalUSB` | [Epson documents a button](https://files.support.epson.com/docid/cpd5/cpd50895.pdf#page=55). Verify the descriptor, report and a duplex scan before relying on it. |
 | FF-640 Wi-Fi | `.unavailable` | USB scanner. |
@@ -431,7 +431,8 @@ Local Network access, the scanner's public UDP table and incoming TCP 2968. The 
 estimated, so another press can be necessary. See [the handshake](#the-scan-button-over-wi-fi).
 Only opt into `.multicastAndUnicast` on iOS when signed with
 [`com.apple.developer.networking.multicast`](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
-The [example](../Examples/WiFiDocuments/Sources/WiFiDocuments/Documents.swift) uses only PhastPhotoWiFi.
+The [document example](../Examples/WiFiDocuments/Sources/WiFiDocuments/Documents.swift) uses only PhastPhotoWiFi.
+Use the [Wi-Fi Start check](../Examples/WiFiStartCheck/README.md) for an on-device test with explicit claim and restore.
 
 A temporary listener can reuse **this app's existing registration**. There is no confirmed way to
 receive presses with an empty slot or a different registered name. Never borrow another receiver's
