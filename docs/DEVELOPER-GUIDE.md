@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.8**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.9**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.8")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.9")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -209,7 +209,8 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
 
 ### Choose an iPad USB scanner
 
-Pass your embedded driver extension’s bundle ID. Listing the services sends no scanner commands.
+From version 0.5.9, use `USBTransport.attachedScanners(driverBundleID:)` to list scanners
+for your embedded driver extension. Listing the services sends no scanner commands.
 Each attachment has a temporary `id`, optional USB vendor and product IDs, and a list of possible
 `models`. A shared product ID can identify several models. The list may be empty if the driver
 does not expose a product ID.
