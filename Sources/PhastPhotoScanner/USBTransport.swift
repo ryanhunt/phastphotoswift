@@ -112,6 +112,9 @@ public actor USBTransport: ScannerTransport {
 
     private let makePipes: @Sendable () async throws -> any USBPipes
     private var pipes: (any USBPipes)?
+    // close() can run while the actor is suspended in an open or reset.
+    private var generation: UInt64 = 0
+    private var claiming = false
     /// True until the first transfer after ``open()``. A timeout or leftover data there means another session
     /// ended mid-scan: ``endInterruptedScan(on:timeout:)`` ends it, a reset as the last resort.
     private var awaitingFirstTransfer = false
@@ -131,6 +134,14 @@ public actor USBTransport: ScannerTransport {
         }
     }
     #endif
+
+    /// Uses the exact driver service and bundle scope returned by attachedScanners.
+    public init(attachment: Attachment, timeout: Duration = .seconds(60)) {
+        self.init(timeout: timeout, settleDelay: .seconds(2)) {
+            try await DriverKitPipes.claim(serverName: attachment.driverBundleID, timeout: timeout,
+                                           attachment: attachment)
+        }
+    }
 
     init(timeout: Duration, settleDelay: Duration, firstTransferTimeout: Duration = .seconds(5),
          recoveryTimeout: Duration = .seconds(2), probeTimeout: Duration = .milliseconds(300),
@@ -160,7 +171,16 @@ public actor USBTransport: ScannerTransport {
 
     public func open() async throws {
         guard pipes == nil else { return }
+        try Task.checkCancellation()
+        guard !claiming else { throw ScannerError.connectionFailed(Self.interfaceInUseMessage) }
+        claiming = true
+        defer { claiming = false }
+        let attempt = generation
         let opened = try await makePipes()
+        if Task.isCancelled || attempt != generation {
+            await opened.release()
+            throw CancellationError()
+        }
         pipes = ProcessInfo.processInfo.environment["PHASTPHOTO_USB_TRACE"] != nil ? TracingPipes(opened) : opened
         awaitingFirstTransfer = true
     }
@@ -284,12 +304,31 @@ public actor USBTransport: ScannerTransport {
         }
     }
 
-    /// Reset the device, wait for it to come back (2 s) and claim the interface again.
+    /// Reset the device and try to reclaim its interface. If DriverKit assigns a new entry ID,
+    /// enumerate again and create a transport for the new attachment.
     public func reset() async throws {
         guard let pipes else { throw ScannerError.notConnected }
-        try await pipes.resetDevice()
-        try await Task.sleep(for: settleDelay)
-        try await pipes.reclaim()
+        guard !claiming else { throw ScannerError.connectionFailed(Self.interfaceInUseMessage) }
+        try Task.checkCancellation()
+        claiming = true
+        defer { claiming = false }
+        let attempt = generation
+        // The reset owns the pipes until reclaim completes. Concurrent close invalidates
+        // this attempt, and concurrent transfers cannot use a dead connection.
+        self.pipes = nil
+        do {
+            try await pipes.resetDevice()
+            try await Task.sleep(for: settleDelay)
+            guard attempt == generation else { throw CancellationError() }
+            try await pipes.reclaim()
+            try Task.checkCancellation()
+            guard attempt == generation else { throw CancellationError() }
+            self.pipes = pipes
+        } catch {
+            awaitingFirstTransfer = false
+            await pipes.release()
+            throw error
+        }
     }
 
     /// Decoded reports until the stream's consumer stops or the transport closes (then it ends without an error).
@@ -346,6 +385,7 @@ public actor USBTransport: ScannerTransport {
     }
 
     public func close() async {
+        generation &+= 1
         guard let pipes else { return }
         self.pipes = nil
         awaitingFirstTransfer = false

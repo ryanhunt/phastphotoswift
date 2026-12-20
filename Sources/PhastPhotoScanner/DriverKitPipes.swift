@@ -23,15 +23,30 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
     // touched only on `queue`
     private var connection: ppusb_connection_t = 0
 
+    private var selected: USBTransport.Attachment?
+
     init(serverName: String?, timeout: Duration, reappearTimeout: TimeInterval = 10) {
         self.serverName = serverName
         timeoutMilliseconds = Self.milliseconds(timeout)
         self.reappearTimeout = reappearTimeout
     }
 
-    static func claim(serverName: String?, timeout: Duration) async throws -> DriverKitPipes {
+    static func claim(serverName: String?, timeout: Duration,
+                      attachment: USBTransport.Attachment? = nil) async throws -> DriverKitPipes {
         let pipes = DriverKitPipes(serverName: serverName, timeout: timeout)
-        try await pipes.onQueue { try pipes.openBlocking(waiting: 0) }
+        try Task.checkCancellation()
+        do {
+            try await pipes.onQueue {
+                pipes.selected = attachment
+                try pipes.openBlocking()
+            }
+        } catch is MissingService {
+            throw Self.error(for: Status.notFound, during: "open")
+        }
+        if Task.isCancelled {
+            await pipes.release()
+            throw CancellationError()
+        }
         return pipes
     }
 
@@ -81,7 +96,21 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
 
     /// Opens a new connection, waiting for the driver to be matched again after a reset.
     func reclaim() async throws {
-        try await onQueue { try self.openBlocking(waiting: self.reappearTimeout) }
+        let deadline = Date().addingTimeInterval(reappearTimeout)
+        while true {
+            try Task.checkCancellation()
+            do {
+                try await onQueue { try self.openBlocking() }
+                if Task.isCancelled {
+                    await release()
+                    throw CancellationError()
+                }
+                return
+            } catch is MissingService {
+                guard Date() < deadline else { throw Self.error(for: Status.notFound, during: "open") }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
     }
 
     func release() async {
@@ -95,20 +124,21 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
 
     // MARK: private, on `queue`
 
-    private func openBlocking(waiting: TimeInterval) throws {
+    private struct MissingService: Error {}
+
+    private func openBlocking() throws {
         closeBlocking()
-        let deadline = Date().addingTimeInterval(waiting)
-        while true {
-            var connection: ppusb_connection_t = 0
-            let status = Self.withServerName(serverName) { ppusb_open($0, &connection) }
-            if status == 0 {
-                self.connection = connection
-                return
-            }
-            // only "not there yet" is worth waiting for; anything else (no permission, in use) won't change
-            guard status == Status.notFound, Date() < deadline else { throw Self.error(for: status, during: "open") }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
+        let devices = try USBTransport.driverServices(driverBundleID: serverName)
+        guard !devices.isEmpty else { throw MissingService() }
+        // Even an implicit single-device claim becomes pinned. A new registry entry
+        // after reset requires fresh enumeration and selection by the caller.
+        let target = try USBTransport.select(selected, from: devices)
+        var opened: ppusb_connection_t = 0
+        let status = ppusb_open_entry(serverName, target.id, &opened)
+        if status == Status.notFound { throw MissingService() }
+        try Self.check(status, during: "open")
+        connection = opened
+        selected = target
     }
 
     private func closeBlocking() {

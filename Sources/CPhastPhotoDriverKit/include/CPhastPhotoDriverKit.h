@@ -24,8 +24,17 @@ typedef uint32_t ppusb_connection_t;
 /// driver of class PPUSB_DRIVER_CLASS.
 bool ppusb_driver_present(const char *serverName);
 
-/// Opens a connection to the driver's user client. Returns kIOReturnNotFound (0xE00002F0) when no driver
-/// service is registered: the scanner isn't plugged in, or the driver isn't enabled.
+/// Synchronous snapshot. Zero USB IDs mean unavailable.
+typedef void (^ppusb_visitor_t)(uint64_t entry, uint16_t vendor, uint16_t product);
+ppusb_return_t ppusb_enumerate(const char *serverName, ppusb_visitor_t visit);
+
+/// Filter by the driver's personality when iPadOS hides registry properties.
+ppusb_return_t ppusb_enumerate_model(const char *serverName, uint16_t vendor, uint16_t product, ppusb_visitor_t visit);
+
+/// Only the exact live registry entry may be opened. Zero is invalid.
+ppusb_return_t ppusb_open_entry(const char *serverName, uint64_t entry, ppusb_connection_t *connection);
+
+/// Opens only when exactly one service matches.
 ppusb_return_t ppusb_open(const char *serverName, ppusb_connection_t *connection);
 
 /// One bulk OUT transfer of `length` bytes.

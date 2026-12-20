@@ -5,8 +5,6 @@
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
 
-#define PPUSB_NOT_FOUND kIOReturnNotFound
-
 /// IOUserService entries whose IOUserClass is the driver's class (and IOUserServerName, when given).
 /// A driver extension's service is registered as an IOUserService carrying its personality's properties.
 static CFMutableDictionaryRef matching(const char *serverName) {
@@ -20,10 +18,9 @@ static CFMutableDictionaryRef matching(const char *serverName) {
     CFRelease(userClass);
     if (serverName) {
         CFStringRef server = CFStringCreateWithCString(kCFAllocatorDefault, serverName, kCFStringEncodingUTF8);
-        if (server) {
-            CFDictionarySetValue(properties, CFSTR("IOUserServerName"), server);
-            CFRelease(server);
-        }
+        if (!server) { CFRelease(properties); CFRelease(dict); return NULL; }
+        CFDictionarySetValue(properties, CFSTR("IOUserServerName"), server);
+        CFRelease(server);
     }
     CFDictionarySetValue(dict, CFSTR(kIOPropertyMatchKey), properties);
     CFRelease(properties);
@@ -43,15 +40,115 @@ bool ppusb_driver_present(const char *serverName) {
     return true;
 }
 
-ppusb_return_t ppusb_open(const char *serverName, ppusb_connection_t *connection) {
-    *connection = 0;
-    io_service_t service = find_service(serverName);
-    if (service == IO_OBJECT_NULL) return PPUSB_NOT_FOUND;
-    io_connect_t connect = IO_OBJECT_NULL;
-    kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, &connect);
-    IOObjectRelease(service);
-    if (kr == KERN_SUCCESS) *connection = connect;
+static uint16_t personality_id(io_service_t service, CFStringRef key) {
+    CFTypeRef value = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
+    int result = 0;
+    if (value) {
+        if (CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue(value, kCFNumberIntType, &result);
+        CFRelease(value);
+    }
+    return result > 0 && result <= UINT16_MAX ? (uint16_t)result : 0;
+}
+
+// idProductArray matches multiple products. Check the immediate USB provider and
+// its device only. Walking further could pick up the hub's own product ID.
+static uint16_t product_id(io_service_t service) {
+    uint16_t product = personality_id(service, CFSTR("idProduct"));
+    io_registry_entry_t interface, device;
+    if (!product && IORegistryEntryGetParentEntry(service, kIOServicePlane, &interface) == KERN_SUCCESS) {
+        if (IOObjectConformsTo(interface, "IOUSBHostInterface")) {
+            product = personality_id(interface, CFSTR("idProduct"));
+            if (!product && IORegistryEntryGetParentEntry(interface, kIOServicePlane, &device) == KERN_SUCCESS) {
+                if (IOObjectConformsTo(device, "IOUSBHostDevice")) product = personality_id(device, CFSTR("idProduct"));
+                IOObjectRelease(device);
+            }
+        }
+        IOObjectRelease(interface);
+    }
+    return product;
+}
+
+// iPadOS can hide the personality properties from direct reads while still
+// allowing the kernel to match them. Match both IDs under the original scope.
+static bool add_id(CFMutableDictionaryRef properties, CFStringRef key, int value) {
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    if (!number) return false;
+    CFDictionarySetValue(properties, key, number);
+    CFRelease(number);
+    return true;
+}
+
+// Keep the selected object until IOServiceOpen. Never look it up again by position or model.
+static kern_return_t services(const char *serverName, uint64_t wanted, ppusb_visitor_t visit,
+                              uint16_t matchVendor, uint16_t matchProduct,
+                              io_connect_t *connection) {
+    if (connection) *connection = 0;
+    CFMutableDictionaryRef dict = matching(serverName);
+    if (!dict) return kIOReturnBadArgument;
+    if (matchVendor && matchProduct) {
+        CFMutableDictionaryRef props = (CFMutableDictionaryRef)CFDictionaryGetValue(dict, CFSTR(kIOPropertyMatchKey));
+        if (!add_id(props, CFSTR("idVendor"), matchVendor) || !add_id(props, CFSTR("idProduct"), matchProduct)) {
+            CFRelease(dict);
+            return kIOReturnNoMemory;
+        }
+    }
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, dict, &iterator);
+    if (kr != KERN_SUCCESS) return kr;
+    // An empty match can return success without an iterator.
+    if (!iterator) return visit ? KERN_SUCCESS : kIOReturnNotFound;
+    io_service_t selected = IO_OBJECT_NULL, service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        uint64_t entry = 0;
+        kr = IORegistryEntryGetRegistryEntryID(service, &entry);
+        if (kr != KERN_SUCCESS || !entry) {
+            IOObjectRelease(service);
+            kr = kIOReturnNoDevice;
+            break;
+        }
+        if (visit) {
+            visit(entry, personality_id(service, CFSTR("idVendor")), product_id(service));
+        } else if (!wanted || wanted == entry) {
+            if (selected) {
+                IOObjectRelease(service);
+                kr = kIOReturnBadArgument;
+                break;
+            }
+            selected = service;
+            continue;
+        }
+        IOObjectRelease(service);
+    }
+    if (!IOIteratorIsValid(iterator)) kr = kIOReturnNoDevice;
+    IOObjectRelease(iterator);
+    if (!visit && kr == KERN_SUCCESS) {
+        if (!selected) return kIOReturnNotFound;
+        io_connect_t opened = IO_OBJECT_NULL;
+        kr = IOServiceOpen(selected, mach_task_self(), 0, &opened);
+        if (kr == KERN_SUCCESS) *connection = opened;
+    }
+    if (selected) IOObjectRelease(selected);
     return kr;
+}
+
+ppusb_return_t ppusb_enumerate(const char *serverName, ppusb_visitor_t visit) {
+    if (!visit) return kIOReturnBadArgument;
+    return services(serverName, 0, visit, 0, 0, NULL);
+}
+
+ppusb_return_t ppusb_enumerate_model(const char *serverName, uint16_t vendor, uint16_t product, ppusb_visitor_t visit) {
+    if (!visit || !vendor || !product) return kIOReturnBadArgument;
+    return services(serverName, 0, visit, vendor, product, NULL);
+}
+
+ppusb_return_t ppusb_open_entry(const char *serverName, uint64_t entry, ppusb_connection_t *connection) {
+    *connection = 0;
+    if (!entry) return kIOReturnBadArgument;
+    return services(serverName, entry, NULL, 0, 0, connection);
+}
+
+ppusb_return_t ppusb_open(const char *serverName, ppusb_connection_t *connection) {
+    return services(serverName, 0, NULL, 0, 0, connection);
 }
 
 ppusb_return_t ppusb_write(ppusb_connection_t connection, const void *bytes, size_t length, uint32_t timeoutMs) {

@@ -207,6 +207,35 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
 - **Models.** Discovery lists the Epson ESC/I-2 models in `ScannerModel.all` by default, and `open()` checks the
   model in `INFO` against the same list. Only the FF-680W has been tested: see below.
 
+### Choose an iPad USB scanner
+
+Pass your embedded driver extension’s bundle ID. Listing the services sends no scanner commands.
+Each attachment has a temporary `id`, optional USB vendor and product IDs, and a list of possible
+`models`. A shared product ID can identify several models. The list may be empty if the driver
+does not expose a product ID.
+
+```swift
+let devices = try USBTransport.attachedScanners(driverBundleID: driverBundleID)
+// Let the user choose an attachment from devices.
+func identify(_ selected: USBTransport.Attachment) async throws -> ScannerInfo {
+    try await selected.readInfo()
+}
+```
+
+`readInfo()` briefly opens only that attachment and closes it on completion or error.
+Compare its private `ScannerInfo.serialNumber` with the same INFO field over Wi-Fi only
+when both are present, nonempty and unique. Never log the serial or infer identity from a model.
+To scan, pass `USBTransport(attachment: selected)` to `ScannerSession.withSession`.
+
+Discard the selection on unplug, reset or driver restart. If the entry changes, list again and
+ask the user to choose. Never save the registry ID. The existing iPad initializer
+`USBTransport(driverBundleID:)` opens only when exactly one scanner matches.
+
+Hub selection has been tested with a simulated registry. To check on an iPad, connect two
+scanners, read each INFO report, unplug the selected scanner and verify the old selection fails
+both before and after replugging. Cancel a query, then select the new entry and repeat the query.
+Check that the other scanner remains available throughout.
+
 ### Scanner product images
 
 `PhastPhotoScanner` bundles transparent 320 × 320 PNGs for the FF-680W and FF-640. Pass the

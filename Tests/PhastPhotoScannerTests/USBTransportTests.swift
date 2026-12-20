@@ -60,7 +60,15 @@ private actor FakePipes: USBPipes {
     }
 
     func resetDevice() async throws { events.append(.reset) }
-    func reclaim() async throws { events.append(.reclaim) }
+    private var cancelReclaim = false
+    func cancelNextReclaim() { cancelReclaim = true }
+    func reclaim() async throws {
+        events.append(.reclaim)
+        if cancelReclaim {
+            cancelReclaim = false
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+    }
     func release() async { events.append(.release) }
 
     private var buttonPackets: [Data] = []
@@ -551,6 +559,51 @@ private func transport(over pipes: FakePipes) -> USBTransport {
         let session = ScannerSession(transport: transport(over: pipes), requiredModel: nil)
         try await session.open()
         #expect(await pipes.afterProbe == [.write(Data([0x1C, 0x58])), .read(USBTransport.drainLength)])
+    }
+}
+@Suite struct DriverKitIdentityTests {
+    @Test func identityComesFromScannerAndReleasesClaim() async throws {
+        let device = USBTransport.Attachment(id: 23, driverBundleID: "example.Driver", vendorID: 0x04B8,
+                                             productID: 0x016B)
+        let body = Data("#PRDh007FF-680W\0#S/Nh008TEST0001\0".utf8)
+        let pipes = FakePipes(replies: [
+            Data([ESCI2.acknowledge]), SimulatedScanner.header("INFO", bodyLength: body.count, fields: ""),
+            body, SimulatedScanner.header("FIN ", bodyLength: 0, fields: "")
+        ])
+        let transport = USBTransport(timeout: .seconds(1), settleDelay: .zero) { pipes }
+        let info = try await device.readInfo(using: transport)
+        #expect(info.serialNumber == "TEST0001")
+        #expect(info.productName == "FF-680W")
+        #expect(await pipes.events.last == .release)
+    }
+
+    @Test func cancelledResetDropsDeadConnectionAndAllowsRecovery() async throws {
+        let pipes = FakePipes()
+        let usb = transport(over: pipes)
+        try await usb.open()
+        await pipes.cancelNextReclaim()
+        let reset = Task { try await usb.reset() }
+        await #expect(throws: CancellationError.self) { try await reset.value }
+        #expect(await pipes.events == [.reset, .reclaim, .release])
+        await #expect(throws: ScannerError.self) { try await usb.reset() }
+        try await usb.open()
+        try await usb.reset()
+        await usb.close()
+        #expect(await pipes.events == [.reset, .reclaim, .release, .reset, .reclaim, .release])
+    }
+
+    @Test func cancelledClaimReleasesAndCanOpenAgain() async throws {
+        let pipes = FakePipes()
+        let transport = USBTransport(timeout: .seconds(1), settleDelay: .zero) {
+            if await pipes.events.isEmpty { withUnsafeCurrentTask { $0?.cancel() } }
+            return pipes
+        }
+        let task = Task { try await transport.open() }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(await pipes.events == [.release])
+        try await transport.open()
+        await transport.close()
+        #expect(await pipes.events == [.release, .release])
     }
 }
 #endif
