@@ -11,6 +11,9 @@ import Testing
 
     @Test func identicalModelsOnAHub() throws {
         let a = device(1), b = device(2)
+        #expect(a.startCapability == .usbInterrupt)
+        #expect(device(4, product: 0x015F).startCapability == .experimentalUSB)
+        #expect(device(3, product: 0x016E).startCapability == .unverified)
         #expect(a.models == [.ff680w])
         #expect(device(3, product: 0x016E).models.count > 1)
         #expect(try USBTransport.select(nil, from: [a]) == a)
@@ -38,6 +41,9 @@ import Testing
         let stale = device(7)
         await #expect(throws: ScannerError.self) { try await USBTransport(attachment: stale).open() }
         await #expect(throws: ScannerError.self) { try await stale.readInfo() }
+        await #expect(throws: ScannerError.self) {
+            try await stale.withStart { _ in Issue.record("Opened a missing scanner") }
+        }
     }
 }
 #endif

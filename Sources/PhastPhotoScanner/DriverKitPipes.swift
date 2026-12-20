@@ -1,6 +1,7 @@
 import PhastPhotoWiFi
 #if os(macOS) || os(iOS)
 import CPhastPhotoDriverKit
+import PhastPhotoProtocol
 import Foundation
 
 /// ``USBPipes`` through the PhastPhoto USB driver extension (`Drivers/PhastPhotoUSBDriver`): each call goes to
@@ -25,7 +26,28 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
 
     private var selected: USBTransport.Attachment?
 
-    init(serverName: String?, timeout: Duration, reappearTimeout: TimeInterval = 10) {
+    struct ButtonIO: Sendable {
+        var start: @Sendable (UInt32) throws -> Void = { connection in
+            guard connection != 0 else { throw ScannerError.notConnected }
+            try DriverKitPipes.check(ppusb_button_start(connection), during: "arm button")
+        }
+        var poll: @Sendable (UInt32) throws -> Data? = { connection in
+            var bytes = [UInt8](repeating: 0, count: ScanButtonEvent.packetLength)
+            var received = 0
+            try DriverKitPipes.check(ppusb_button_poll(connection, &bytes, &received), during: "read button")
+            guard received != 0 else { return nil }
+            guard received == bytes.count else {
+                throw ScannerError.connectionFailed("Invalid USB button report length.")
+            }
+            return Data(bytes)
+        }
+        var cancel: @Sendable (UInt32) -> Void = { _ = ppusb_button_cancel($0) }
+    }
+
+    private let buttons: ButtonIO
+
+    init(serverName: String?, timeout: Duration, reappearTimeout: TimeInterval = 10, buttons: ButtonIO = .init()) {
+        self.buttons = buttons
         self.serverName = serverName
         timeoutMilliseconds = Self.milliseconds(timeout)
         self.reappearTimeout = reappearTimeout
@@ -86,9 +108,52 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
 
     /// Sends the reset and drops the connection: the driver instance is terminated with the device, whatever
     /// the call itself returns.
+    // Only short user-client calls occupy the bulk queue. The dext owns the pending USB request.
+    // A per-read token prevents late polling or cancellation from touching a reclaimed connection.
+    private var activeButton: UUID?
+
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data {
+        try Task.checkCancellation()
+        let token = UUID()
+        try await onQueue {
+            guard self.activeButton == nil else {
+                throw ScannerError.connectionFailed("A USB button read is already pending.")
+            }
+            try self.buttons.start(self.connection)
+            self.activeButton = token
+        }
+        do {
+            try Task.checkCancellation()
+            onReady()
+            while true {
+                try await Task.sleep(for: .milliseconds(30))
+                let packet: Data? = try await onQueue {
+                    guard self.activeButton == token else { throw CancellationError() }
+                    guard let report = try self.buttons.poll(self.connection) else { return nil }
+                    self.activeButton = nil
+                    return report
+                }
+                try Task.checkCancellation()
+                if let packet { return packet }
+            }
+        } catch {
+            try? await onQueue {
+                if self.activeButton == token { self.cancelButtonBlocking() }
+            }
+            throw error
+        }
+    }
+
+    private func cancelButtonBlocking() {
+        guard activeButton != nil else { return }
+        activeButton = nil
+        buttons.cancel(connection)
+    }
+
     func resetDevice() async throws {
         try await onQueue {
             guard self.connection != 0 else { throw ScannerError.notConnected }
+            self.cancelButtonBlocking()
             _ = ppusb_reset(self.connection)
             self.closeBlocking()
         }
@@ -142,6 +207,7 @@ final class DriverKitPipes: USBPipes, @unchecked Sendable {
     }
 
     private func closeBlocking() {
+        cancelButtonBlocking()
         ppusb_close(connection)
         connection = 0
     }

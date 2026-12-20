@@ -47,6 +47,13 @@ ppusb_return_t ppusb_read(ppusb_connection_t connection, void *buffer, size_t ca
 /// Resets the device. The connection is dead afterwards: close it.
 ppusb_return_t ppusb_reset(ppusb_connection_t connection);
 
+/// Queue one asynchronous eight-byte interrupt transfer on this connection.
+ppusb_return_t ppusb_button_start(ppusb_connection_t connection);
+/// Never waits for a press. On success, received is zero while pending or eight on completion.
+ppusb_return_t ppusb_button_poll(ppusb_connection_t connection, uint8_t *eightBytes, size_t *received);
+/// Discard any completed report and abort just the interrupt transfer.
+ppusb_return_t ppusb_button_cancel(ppusb_connection_t connection);
+
 void ppusb_close(ppusb_connection_t connection);
 
 #ifdef __cplusplus

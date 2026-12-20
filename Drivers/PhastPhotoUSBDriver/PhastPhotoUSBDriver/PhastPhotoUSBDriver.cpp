@@ -12,7 +12,7 @@ static constexpr uint8_t kBulkIn = 0x82;
 // The first bulk OUT and bulk IN endpoints in the interface's descriptors. The FF-680W's are 0x01 and 0x82; other
 // ESC/I-2 models (matched by the second personality, untested) may use others. Leaves out and in unchanged unless
 // both are found.
-static void findBulkEndpoints(IOUSBHostInterface *interface, uint8_t *out, uint8_t *in)
+static void findEndpoints(IOUSBHostInterface *interface, uint8_t *out, uint8_t *in, bool *buttons)
 {
     const IOUSBConfigurationDescriptor *configuration = interface->CopyConfigurationDescriptor();
     if (!configuration) return;
@@ -23,6 +23,8 @@ static void findBulkEndpoints(IOUSBHostInterface *interface, uint8_t *out, uint8
         const IOUSBEndpointDescriptor *endpoint;
         while ((endpoint = IOUSBGetNextEndpointDescriptor(configuration, descriptor, current))) {
             current = reinterpret_cast<const IOUSBDescriptorHeader *>(endpoint);
+            if (endpoint->bEndpointAddress == 0x83 && IOUSBGetEndpointType(endpoint) == kIOUSBEndpointTypeInterrupt
+                && endpoint->wMaxPacketSize == 8) *buttons = true;
             if (IOUSBGetEndpointType(endpoint) != kIOUSBEndpointTypeBulk) continue;
             if (IOUSBGetEndpointDirection(endpoint) == kIOUSBEndpointDirectionIn) {
                 if (!foundIn) foundIn = endpoint->bEndpointAddress;
@@ -44,6 +46,15 @@ struct PhastPhotoUSBDriver_IVars {
     IOUSBHostPipe *inPipe = nullptr;
     // the write buffer from the interface (not bounced for DMA); shared, hence one user client at a time
     IOBufferMemoryDescriptor *outBuffer = nullptr;
+    // ExternalMethod runs separately from Stop and USB completion. Never wait for I/O under this lock.
+    IOLock *buttonLock = nullptr;
+    IOUserClient *owner = nullptr; // identity only, cleared on client Stop
+    IOUSBHostPipe *buttonPipe = nullptr;
+    IOBufferMemoryDescriptor *report = nullptr;
+    // Keep the local OSAction alive through completion. A returned proxy can have
+    // no reference storage after release (GetReference asserted on iPadOS 27.3).
+    OSAction *pending = nullptr;
+    IOReturn result = kIOReturnSuccess;
     bool opened = false;
     // set by Stop, read by transfers running on the user client's queue
     bool stopping = false;
@@ -73,7 +84,9 @@ bool PhastPhotoUSBDriver::init()
 {
     if (!super::init()) return false;
     ivars = IONewZero(PhastPhotoUSBDriver_IVars, 1);
-    return ivars != nullptr;
+    if (!ivars) return false;
+    ivars->buttonLock = IOLockAlloc();
+    return ivars->buttonLock != nullptr;
 }
 
 // Resources are released here, not in Stop: a transfer on the user client's queue may still be finishing
@@ -81,6 +94,10 @@ bool PhastPhotoUSBDriver::init()
 void PhastPhotoUSBDriver::free()
 {
     if (ivars) {
+        if (ivars->buttonLock) IOLockFree(ivars->buttonLock);
+        OSSafeReleaseNULL(ivars->pending);
+        OSSafeReleaseNULL(ivars->report);
+        OSSafeReleaseNULL(ivars->buttonPipe);
         OSSafeReleaseNULL(ivars->outBuffer);
         OSSafeReleaseNULL(ivars->inPipe);
         OSSafeReleaseNULL(ivars->outPipe);
@@ -107,7 +124,9 @@ kern_return_t IMPL(PhastPhotoUSBDriver, Start)
     }
     ivars->opened = true;
     uint8_t bulkOut = kBulkOut, bulkIn = kBulkIn;
-    findBulkEndpoints(ivars->interface, &bulkOut, &bulkIn);
+    bool buttons = false;
+    findEndpoints(ivars->interface, &bulkOut, &bulkIn, &buttons);
+    if (buttons) ivars->interface->CopyPipe(0x83, &ivars->buttonPipe);
     if ((ret = ivars->interface->CopyPipe(bulkOut, &ivars->outPipe)) != kIOReturnSuccess ||
         (ret = ivars->interface->CopyPipe(bulkIn, &ivars->inPipe)) != kIOReturnSuccess ||
         // InOut, not Out: the driver fills this buffer itself. On iPadOS an Out buffer is mapped read-only into
@@ -130,9 +149,28 @@ kern_return_t IMPL(PhastPhotoUSBDriver, Start)
     return kIOReturnSuccess;
 }
 
+// The USB stack retains the submitted descriptor. Use a new buffer on each arm so that a
+// late completion after a nonblocking abort can never write into its successor's report.
+static kern_return_t cancelButton(PhastPhotoUSBDriver_IVars *state)
+{
+    OSSafeReleaseNULL(state->report);
+    if (!state->pending) return kIOReturnSuccess;
+    OSSafeReleaseNULL(state->pending);
+    return state->buttonPipe->Abort(0, kIOReturnAborted, nullptr);
+}
+
+static void closeButtons(PhastPhotoUSBDriver_IVars *state)
+{
+    IOLockLock(state->buttonLock);
+    state->owner = nullptr;
+    cancelButton(state);
+    IOLockUnlock(state->buttonLock);
+}
+
 kern_return_t IMPL(PhastPhotoUSBDriver, Stop)
 {
     __atomic_store_n(&ivars->stopping, true, __ATOMIC_RELEASE);
+    closeButtons(ivars);
     // a transfer blocked in IO returns kIOReturnAborted
     if (ivars->outPipe) ivars->outPipe->Abort(kIOUSBAbortSynchronous, kIOReturnAborted, nullptr);
     if (ivars->inPipe) ivars->inPipe->Abort(kIOUSBAbortSynchronous, kIOReturnAborted, nullptr);
@@ -163,6 +201,9 @@ kern_return_t IMPL(PhastPhotoUSBDriver, NewUserClient)
         __atomic_store_n(&ivars->clientOpen, false, __ATOMIC_RELEASE);
         return kIOReturnError;
     }
+    IOLockLock(ivars->buttonLock);
+    ivars->owner = *userClient;
+    IOLockUnlock(ivars->buttonLock);
     return kIOReturnSuccess;
 }
 
@@ -170,6 +211,7 @@ kern_return_t IMPL(PhastPhotoUSBDriver, NewUserClient)
 // client's queue: abort it so it returns now. Its TransferGuard keeps new clients out until it has.
 void PhastPhotoUSBDriver::UserClientClosed()
 {
+    closeButtons(ivars);
     if (!isStopping(ivars)) {
         if (ivars->outPipe) ivars->outPipe->Abort(kIOUSBAbortSynchronous, kIOReturnAborted, nullptr);
         if (ivars->inPipe) ivars->inPipe->Abort(kIOUSBAbortSynchronous, kIOReturnAborted, nullptr);
@@ -229,5 +271,65 @@ kern_return_t PhastPhotoUSBDriver::ResetDevice()
     if (ret != kIOReturnSuccess) return ret;
     ret = device->Reset();
     device->release();
+    return ret;
+}
+
+void IMPL(PhastPhotoUSBDriver, ButtonComplete)
+{
+    IOLockLock(ivars->buttonLock);
+    // Ignore a late callback for a cancelled read. Never dereference its action.
+    if (ivars->pending && action == ivars->pending) {
+        OSSafeReleaseNULL(ivars->pending);
+        ivars->result = (status == kIOReturnSuccess && actualByteCount != 8) ? kIOReturnUnderrun : status;
+    }
+    IOLockUnlock(ivars->buttonLock);
+}
+
+kern_return_t PhastPhotoUSBDriver::Button(IOUserClient *client, uint64_t selector, uint64_t *output)
+{
+    IOLockLock(ivars->buttonLock);
+    kern_return_t ret = kIOReturnSuccess;
+    if (isStopping(ivars) || ivars->owner != client) {
+        ret = kIOReturnNotAttached;
+    } else if (!ivars->buttonPipe) {
+        ret = kIOReturnUnsupported;
+    } else if (selector == kPPUSBSelectorButtonCancel) {
+        ret = cancelButton(ivars);
+    } else if (selector == kPPUSBSelectorButtonStart) {
+        if (ivars->report) {
+            ret = kIOReturnBusy;
+        } else {
+            OSAction *action = nullptr;
+            ret = CreateActionButtonComplete(0, &action);
+            if (ret == kIOReturnSuccess) {
+                ret = ivars->interface->CreateIOBuffer(kIOMemoryDirectionInOut, 8, &ivars->report);
+                if (ret == kIOReturnSuccess) ret = ivars->report->SetLength(8);
+                if (ret == kIOReturnSuccess) ret = ivars->buttonPipe->AsyncIO(ivars->report, 8, action, 0);
+                if (ret == kIOReturnSuccess) {
+                    ivars->pending = action;
+                } else {
+                    OSSafeReleaseNULL(ivars->report);
+                    action->release();
+                }
+            }
+        }
+    } else if (selector == kPPUSBSelectorButtonPoll && output) {
+        output[0] = output[1] = 0;
+        if (!ivars->report) {
+            ret = kIOReturnNotReady;
+        } else if (!ivars->pending) {
+            IOAddressSegment segment = {};
+            ret = ivars->result;
+            if (ret == kIOReturnSuccess) ret = ivars->report->GetAddressRange(&segment);
+            if (ret == kIOReturnSuccess) {
+                memcpy(&output[1], reinterpret_cast<const void *>(segment.address), 8);
+                output[0] = 1;
+            }
+            OSSafeReleaseNULL(ivars->report);
+        }
+    } else {
+        ret = kIOReturnBadArgument;
+    }
+    IOLockUnlock(ivars->buttonLock);
     return ret;
 }

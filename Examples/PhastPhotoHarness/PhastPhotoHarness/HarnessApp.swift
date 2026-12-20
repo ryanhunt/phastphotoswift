@@ -7,8 +7,12 @@ struct HarnessApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(model)
+            if CommandLine.arguments.contains("--usb-start-check") {
+                USBStartCheck()
+            } else {
+                ContentView()
+                    .environment(model)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             // A scan needs the app in the foreground; note when it leaves, to explain a jam or a lock.

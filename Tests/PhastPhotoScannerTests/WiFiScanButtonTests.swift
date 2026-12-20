@@ -6,7 +6,17 @@ import Testing
 @testable import PhastPhotoWiFi
 
 @Suite struct WiFiStartDiscoveryTests {
-    @Test func onlyTheLiveNetScanRowIndicatesDiscovery() {
+    @Test func unicastNeverConstructsAGroup() throws {
+        let group = try WiFiScanButton.Discovery.unicastOnly.makeGroup {
+            throw ScannerError.connectionClosed
+        }
+        #expect(group == nil)
+        #if os(iOS)
+        #expect(WiFiScanButton.Discovery.platformDefault == .unicastOnly)
+        #endif
+    }
+
+    @Test func onlyTheLiveNetScanRowIndicatesDiscovery() throws {
         let oid: SNMPOID = "1.3.6.1.2.1.7.5.1.2.0.0.0.0.2968"
         #expect(WiFiScanButton.eventPortOID == oid)
         let row = SNMPBinding(oid: oid, value: .integer(2968))
@@ -14,12 +24,14 @@ import Testing
         #expect(WiFiScanButton.isDiscovering(response))
         response.errorStatus = SNMPPDU.noSuchName
         #expect(!WiFiScanButton.isDiscovering(response))
+        #expect(try WiFiScanButton.portOpen(response) == false)
         response.errorStatus = 0
         for rows in [[], [row, row], [SNMPBinding(oid: oid, value: .integer(161))],
                      [SNMPBinding(oid: oid, value: .counter32(2968))],
                      [SNMPBinding(oid: oid.appending(0), value: .integer(2968))]] {
             response.bindings = rows
             #expect(!WiFiScanButton.isDiscovering(response))
+            #expect(throws: ScannerError.self) { try WiFiScanButton.portOpen(response) }
         }
     }
 
@@ -69,6 +81,20 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1)), .loopbackSockets)
 struct WiFiScanButtonTests {
+    @Test func manualTakeoverCancelsOutstandingUnicastPoll() async throws {
+        let agent = try UDPAgent(table: [], mode: .silent)
+        let port = try await agent.start()
+        defer { agent.stop() }
+        let client = SNMPClient(host: "127.0.0.1", port: port, community: "public", timeout: .seconds(5))
+        let waiting = Task {
+            try await client.exchange(.getRequest, oids: [WiFiScanButton.eventPortOID])
+        }
+        #expect(try await eventually { agent.received > 0 })
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        await client.close()
+    }
+
     @Test(arguments: [false, true])
     func windowsButtonExchangeStartsOneScan(invalidRead: Bool) async throws {
         let queue = DispatchQueue(label: "WiFiScanButtonTests")

@@ -68,14 +68,16 @@ public struct ScannerHealthReader: Sendable {
 
     /// The host behind a Bonjour service, from a short TCP connection's remote endpoint (IPv4 preferred).
     static func resolveHost(of endpoint: NWEndpoint, timeout: Duration) async throws -> String {
-        if case .hostPort(let host, _) = endpoint { return Self.string(host) }
+        if case .hostPort(.ipv4(let address), _) = endpoint { return String(describing: address) }
         let conn = NWConnection(to: endpoint, using: NetworkTransport.parameters(for: endpoint, timeout: timeout))
         let queue = DispatchQueue(label: "PhastPhotoScanner.ScannerHealthReader.resolve")
         defer { conn.cancel() }
         let timer = DispatchWorkItem { conn.cancel() }
         queue.asyncAfter(deadline: .now() + timeout.dispatchInterval, execute: timer)
         defer { timer.cancel() }
-        try await NetworkTransport.start(conn, queue: queue)
+        try await withTaskCancellationHandler {
+            try await NetworkTransport.start(conn, queue: queue)
+        } onCancel: { conn.cancel() }
         guard case .hostPort(let host, _) = conn.currentPath?.remoteEndpoint else {
             throw ScannerError.connectionFailed("couldn't look up the scanner's address")
         }
@@ -149,11 +151,16 @@ actor SNMPClient: SNMPExchanging {
             self.expire(id)
         }
         defer { timer.cancel() }
-        return try await withCheckedThrowingContinuation { continuation in
-            waiters[id] = continuation
-            connection.send(content: datagram, completion: .contentProcessed { error in
-                if let error { Task { await self.fail(id, ScannerError.connectionFailed(error.localizedDescription)) } }
-            })
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                waiters[id] = continuation
+                connection.send(content: datagram, completion: .contentProcessed { error in
+                    if let error { Task { await self.fail(id, ScannerError.connectionFailed(error.localizedDescription)) } }
+                })
+            }
+        } onCancel: {
+            Task { await self.fail(id, CancellationError()) }
         }
     }
 
@@ -171,7 +178,9 @@ actor SNMPClient: SNMPExchanging {
         queue.asyncAfter(deadline: .now() + max(timeout, Self.setupTimeout).dispatchInterval, execute: timer)
         defer { timer.cancel() }
         do {
-            try await NetworkTransport.start(conn, queue: queue)
+            try await withTaskCancellationHandler {
+                try await NetworkTransport.start(conn, queue: queue)
+            } onCancel: { conn.cancel() }
         } catch {
             // cancelled by the timer: report a timeout, whichever state the cancel produced
             if fired.isClaimed { throw ScannerError.timedOut }

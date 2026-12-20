@@ -28,12 +28,12 @@ protocol USBPipes: Sendable {
     func release() async
     /// One interrupt IN transfer on endpoint `0x83` (the buttons): waits, with no timeout, until the scanner sends
     /// a packet. Runs beside bulk transfers. Cancelling the task, or ``release()``, ends the wait with an error.
-    func readButton() async throws -> Data
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data
 }
 
 extension USBPipes {
-    /// Pipes that cannot read the buttons (the iPadOS driver has no selector for the interrupt endpoint yet).
-    func readButton() async throws -> Data {
+    /// Pipes that cannot read the buttons.
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data {
         throw ScannerError.connectionFailed(USBTransport.buttonUnsupportedMessage)
     }
 }
@@ -76,7 +76,7 @@ public actor USBTransport: ScannerTransport {
     public static let bulkIn: UInt8 = 0x82
     /// The FF-680W's interrupt IN endpoint address: the buttons (``scanButtonEvents()``).
     public static let interruptIn: UInt8 = 0x83
-    public static let buttonUnsupportedMessage = "The scanner's buttons can be read over USB on a Mac only."
+    public static let buttonUnsupportedMessage = "No known Start reader for this USB attachment."
 
     #if os(iOS)
     public static let notPluggedInMessage = "No scanner on USB: is the cable plugged all the way in (a case can stop "
@@ -332,8 +332,7 @@ public actor USBTransport: ScannerTransport {
     }
 
     /// Decoded reports until the stream's consumer stops or the transport closes (then it ends without an error).
-    /// macOS only: on iPadOS the stream fails at once with
-    /// ``buttonUnsupportedMessage``. ``open()`` first; nothing is sent to the scanner, and scans and queries on
+    /// ``open()`` first; nothing is sent to the scanner, and scans and queries on
     /// this transport go on beside it. The interface stays claimed while you listen, so Epson's own software
     /// cannot use the scanner on USB.
     ///
@@ -354,15 +353,41 @@ public actor USBTransport: ScannerTransport {
         }
     }
 
-    /// Wait for one FF-680W Start report on an open macOS USB transport without sending any scan commands.
+    /// Wait for one FF-680W Start report on an open USB transport without sending any scan commands.
     /// Use one button listener at a time. Cancelling this task ends the wait.
     public func waitForStart() async throws {
+        try await waitForStart(onReady: {}, onEvent: { _ in })
+    }
+
+    private func waitForStart(onReady: @escaping @Sendable () -> Void,
+                              onEvent: @Sendable (ScanButtonEvent) -> Void) async throws {
         guard let pipes else { throw ScannerError.notConnected }
+        let attempt = generation
+        var ready = onReady
         while true {
             try Task.checkCancellation()
-            let packet = try await pipes.readButton()
+            let packet = try await pipes.readButton(onReady: ready)
+            ready = {}
+            guard attempt == generation else { throw CancellationError() }
             try Task.checkCancellation()
-            if ScanButtonEvent(packet: packet) == .start { return }
+            let event = ScanButtonEvent(packet: packet)
+            onEvent(event)
+            if event == .start { return }
+        }
+    }
+
+    func withStart<T: Sendable>(onReady: @escaping @Sendable () -> Void, onEvent: @Sendable (ScanButtonEvent) -> Void,
+                                _ batch: @Sendable (USBTransport) async throws -> T) async throws -> T {
+        try await open()
+        do {
+            try await waitForStart(onReady: onReady, onEvent: onEvent)
+            try Task.checkCancellation()
+            let result = try await batch(self)
+            await close()
+            return result
+        } catch {
+            await close()
+            throw error
         }
     }
 
@@ -372,7 +397,7 @@ public actor USBTransport: ScannerTransport {
             let task = Task {
                 guard let pipes = await self.pipes else { return continuation.finish(throwing: ScannerError.notConnected) }
                 do {
-                    while !Task.isCancelled { continuation.yield(try await pipes.readButton()) }
+                    while !Task.isCancelled { continuation.yield(try await pipes.readButton(onReady: {})) }
                     continuation.finish()
                 } catch {
                     // a wait ended by the consumer stopping or by close() is the normal end, not a failure
@@ -442,8 +467,8 @@ final class TracingPipes: USBPipes {
     func resetDevice() async throws { try await log("reset", { try await base.resetDevice() }) { "ok" } }
     func reclaim() async throws { try await log("reclaim", { try await base.reclaim() }) { "ok" } }
     func release() async { await base.release() }
-    func readButton() async throws -> Data {
-        try await log("button", { try await base.readButton() }) { $0.map { String(format: "%02X", $0) }.joined(separator: " ") }
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data {
+        try await log("button", { try await base.readButton(onReady: onReady) }) { $0.map { String(format: "%02X", $0) }.joined(separator: " ") }
     }
 }
 
@@ -588,7 +613,7 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
         }
     }
 
-    func readButton() async throws -> Data {
+    func readButton(onReady: @escaping @Sendable () -> Void) async throws -> Data {
         let request = try await onQueue { () throws -> ButtonRequest in
             guard let interface = self.interface else { throw ScannerError.notConnected }
             if self.buttonPipe == nil {
@@ -628,6 +653,7 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
                             let count = min(received, request.buffer.length)
                             continuation.resume(returning: Data(bytes: request.buffer.bytes, count: count))
                         }
+                        onReady()
                     } catch {
                         continuation.resume(throwing: Self.mapped(error))
                     }

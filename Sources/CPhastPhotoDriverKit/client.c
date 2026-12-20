@@ -1,4 +1,5 @@
 #include "CPhastPhotoDriverKit.h"
+#include <string.h>
 
 #include <TargetConditionals.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -180,4 +181,27 @@ ppusb_return_t ppusb_reset(ppusb_connection_t connection) {
 
 void ppusb_close(ppusb_connection_t connection) {
     if (connection != IO_OBJECT_NULL) IOServiceClose(connection);
+}
+
+ppusb_return_t ppusb_button_start(ppusb_connection_t connection) {
+    return IOConnectCallScalarMethod(connection, kPPUSBSelectorButtonStart, NULL, 0, NULL, NULL);
+}
+
+ppusb_return_t ppusb_button_poll(ppusb_connection_t connection, uint8_t *eightBytes, size_t *received) {
+    if (!eightBytes || !received) return kIOReturnBadArgument;
+    *received = 0;
+    uint64_t output[2] = {0};
+    uint32_t count = 2;
+    kern_return_t kr = IOConnectCallScalarMethod(connection, kPPUSBSelectorButtonPoll, NULL, 0, output, &count);
+    if (kr != KERN_SUCCESS) return kr;
+    if (count != 2 || output[0] > 1) return kIOReturnError;
+    if (output[0]) {
+        memcpy(eightBytes, &output[1], 8);
+        *received = 8;
+    }
+    return kr;
+}
+
+ppusb_return_t ppusb_button_cancel(ppusb_connection_t connection) {
+    return IOConnectCallScalarMethod(connection, kPPUSBSelectorButtonCancel, NULL, 0, NULL, NULL);
 }

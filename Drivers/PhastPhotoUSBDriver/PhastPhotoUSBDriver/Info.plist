@@ -18,7 +18,7 @@
 	<string>1.0</string>
 	<!-- a kernel-style version: a build number like 3433099.287482533 stops the driver loading -->
 	<key>CFBundleVersion</key>
-	<string>22</string>
+	<string>24</string>
 	<key>OSBundleUsageDescription</key>
 	<string>Scans with an Epson scanner connected by USB: the FastFoto FF-680W, and other ESC/I-2 models (untested).</string>
 	<key>IOKitPersonalities</key>
@@ -54,6 +54,37 @@
 				<string>PhastPhotoUSBUserClient</string>
 			</dict>
 		</dict>
+		<key>PhastPhotoUSBDriverFF640</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>PhastPhotoUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the FF-640, interface 0: 0x04B8 = 1208, 0x015F = 351 -->
+			<key>idVendor</key>
+			<integer>1208</integer>
+			<key>idProduct</key>
+			<integer>351</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>PhastPhotoUSBUserClient</string>
+			</dict>
+		</dict>
 		<!-- The other ESC/I-2 models in ScannerModel.all (untested), interface 0. idProductArray stands in for idProduct
 		     (kUSBHostMatchingPropertyProductIDArray). An all-in-one's scanner may not be on interface 0: then it doesn't
 		     match. USBTransportTests checks this list against ScannerModel.usbProductIDs. -->
@@ -75,7 +106,6 @@
 			<integer>1208</integer>
 			<key>idProductArray</key>
 			<array>
-				<integer>351</integer>	<!-- 0x015F FF-640 -->
 				<integer>325</integer>	<!-- 0x0145 DS-6500, DS-7500 -->
 				<integer>326</integer>	<!-- 0x0146 DS-60000, DS-70000 -->
 				<integer>332</integer>	<!-- 0x014C DS-510 -->

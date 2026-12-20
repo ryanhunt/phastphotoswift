@@ -13,6 +13,24 @@ extension USBTransport {
         public let vendorID: UInt16?
         public let productID: UInt16?
 
+        public var startCapability: StartCapability {
+            guard models.count == 1, let model = models.first else { return .unverified }
+            return model.startCapability(over: .usb)
+        }
+
+        /// Claim only this live service, arm before any bulk command and release after one batch.
+        /// Cancel and await the task before manual takeover or leaving the foreground.
+        public func withStart<T: Sendable>(
+            onReady: @escaping @Sendable () -> Void = {},
+            onEvent: @Sendable (ScanButtonEvent) -> Void = { _ in },
+            _ batch: @Sendable (USBTransport) async throws -> T
+        ) async throws -> T {
+            guard startCapability == .usbInterrupt || startCapability == .experimentalUSB else {
+                throw ScannerError.connectionFailed(USBTransport.buttonUnsupportedMessage)
+            }
+            return try await USBTransport(attachment: self).withStart(onReady: onReady, onEvent: onEvent, batch)
+        }
+
         /// Briefly claim this attachment and read the same INFO report available over Wi-Fi.
         /// Match only a nonempty, unique ScannerInfo.serialNumber.
         public func readInfo() async throws -> ScannerInfo {
@@ -56,21 +74,28 @@ extension USBTransport {
         guard Set(result.map(\.id)).count == result.count else {
             throw ScannerError.connectionFailed("Ambiguous USB attachments. List the scanners again.")
         }
-        // Only the FF-680W has a single-product personality. iPadOS can hide
+        // iPadOS can hide
         // its properties from direct reads while allowing a scoped property match.
         guard result.contains(where: { $0.vendorID == nil || $0.productID == nil }) else { return result }
         let vendor = UInt16(ScannerModel.epsonVendorID)
-        let product = UInt16(ScannerModel.ff680w.usbProductID)
-        var matches = Set<UInt64>()
-        let lookup = ppusb_enumerate_model(driverBundleID, vendor, product) { id, _, _ in
-            matches.insert(id)
+        for model in [ScannerModel.ff680w, .ff640] {
+            let product = UInt16(model.usbProductID)
+            var matches = Set<UInt64>()
+            let lookup = ppusb_enumerate_model(driverBundleID, vendor, product) { id, _, _ in
+                matches.insert(id)
+            }
+            try DriverKitPipes.check(lookup, during: "match Epson model")
+            try Task.checkCancellation()
+            for i in result.indices where matches.contains(result[i].id) {
+                let device = result[i]
+                guard device.vendorID == nil || device.vendorID == vendor,
+                      device.productID == nil || device.productID == product else {
+                    throw ScannerError.connectionFailed("Inconsistent USB model identity.")
+                }
+                result[i] = Attachment(id: device.id, driverBundleID: driverBundleID, vendorID: vendor, productID: product)
+            }
         }
-        try DriverKitPipes.check(lookup, during: "match Epson model")
-        try Task.checkCancellation()
-        return result.map { device in
-            guard matches.contains(device.id) else { return device }
-            return Attachment(id: device.id, driverBundleID: driverBundleID, vendorID: vendor, productID: product)
-        }
+        return result
     }
 
     static func select(_ requested: Attachment?, from devices: [Attachment]) throws -> Attachment {

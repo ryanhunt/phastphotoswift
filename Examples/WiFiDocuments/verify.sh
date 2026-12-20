@@ -17,7 +17,7 @@ xcrun vtool -show-build "$binary" | tee "$out/version"
 grep -Eq 'minos 18\.0$' "$out/version"
 xcrun otool -L "$binary" | tee "$out/libraries"
 xcrun nm "$binary" | xcrun swift-demangle > "$out/symbols"
-for api in Documents.scan ScannerDiscovery.firstScanner NetworkTransport ScannerSession.pages ScannerSession.cancelScan ScannerHealthReader; do
+for api in Documents.scan Documents.scanOnStart WiFiScanButton.withStart ScannerDiscovery.firstScanner NetworkTransport ScannerSession.pages ScannerSession.cancelScan ScannerHealthReader; do
     grep -Fq "$api" "$out/symbols" || { echo "Missing $api"; exit 1; }
 done
 # Check the build graph and compilation as well, so dead stripping cannot hide a USB dependency.

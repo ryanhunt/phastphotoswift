@@ -1,5 +1,6 @@
 #if os(macOS) || os(iOS)
 import Foundation
+import os
 import Testing
 
 @testable import PhastPhotoScanner
@@ -24,6 +25,34 @@ private func expectThrows(_ expected: ScannerError, sourceLocation: SourceLocati
 @Suite struct DriverKitPipesTests {
     /// A bundle ID no driver uses, so a stray driver on the test machine can't match.
     static let absent = "com.example.phastphoto.tests.no-such-driver"
+
+    @Test func pendingInterruptAllowsCloseCancellationAndRearming() async throws {
+        let cancels = OSAllocatedUnfairLock(initialState: 0)
+        let button = DriverKitPipes.ButtonIO(start: { _ in }, poll: { _ in nil },
+                                             cancel: { _ in cancels.withLock { $0 += 1 } })
+        let pipes = DriverKitPipes(serverName: Self.absent, timeout: .seconds(1), buttons: button)
+        for close in [false, true] {
+            let ready = OSAllocatedUnfairLock(initialState: false)
+            let read = Task { try await pipes.readButton { ready.withLock { $0 = true } } }
+            #expect(try await eventually { ready.withLock { $0 } })
+            await #expect(throws: ScannerError.self) { try await pipes.readButton {} }
+            if close { await pipes.release() } else { read.cancel() }
+            await #expect(throws: CancellationError.self) { try await read.value }
+        }
+        #expect(cancels.withLock { $0 } == 2)
+    }
+
+    @Test func completedReportThenUnplug() async throws {
+        let first = OSAllocatedUnfairLock(initialState: true)
+        let packet = Data([1, 1, 0, 0, 0, 0, 0, 0])
+        let button = DriverKitPipes.ButtonIO(start: { _ in }, poll: { _ in
+            if first.withLock({ value in defer { value = false }; return value }) { return packet }
+            throw ScannerError.connectionFailed(DriverKitPipes.goneMessage)
+        }, cancel: { _ in })
+        let pipes = DriverKitPipes(serverName: Self.absent, timeout: .seconds(1), buttons: button)
+        #expect(try await pipes.readButton {} == packet)
+        await expectThrows(.connectionFailed(DriverKitPipes.goneMessage)) { _ = try await pipes.readButton {} }
+    }
 
     @Test(arguments: [
         (Int32(bitPattern: 0xE000_02D6), ScannerError.timedOut),  // kIOReturnTimeout

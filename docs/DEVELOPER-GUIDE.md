@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.9**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.11**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.9")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.11")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -390,6 +390,84 @@ sessions keep their existing command sequence and validation.
 - **Tests.** `SimulatedScanner` answers as an FF-680W; set its `infoBody` to another model's `#PRD` to test how your
   app handles it.
 
+### Foreground Start on iOS 18 and iPadOS 18
+
+Keep one listening task for the chosen scanner while the app is active. Show **Waiting for Start**
+only from `onReady`. This means the listener is armed. Check the feeder separately after Start.
+For manual scanning, changing scanners or leaving the foreground, cancel the task and await its
+completion before opening another session. During acquisition use `session.stopAfterCurrentPrint()`
+or `session.cancelScan()`. Show failures and keep manual scanning available. Re-arm explicitly after
+each batch. A press cannot launch or wake the app.
+
+Use `model.startCapability(over: .wifi)` or `.usb` from PhastPhotoProtocol. These values describe
+wire evidence, independent of permission, current availability and `isTested`.
+
+| Model and transport | Capability | Evidence and outstanding checks |
+|---|---|---|
+| FF-680W Wi-Fi | `.registeredWiFi` | [iPhone 15 Pro Max, iOS 27.3](PROTOCOL.md#foreground-wi-fi-start-on-ios) and Mac duplex verified. Windows capture. No multicast entitlement on iPhone. |
+| FF-680W USB | `.usbInterrupt` | Windows, Mac and [M1 iPad Pro](PROTOCOL.md#start-on-ipados) report. Mac and iPad duplex verified. |
+| FF-640 USB | `.experimentalUSB` | [Epson documents a button](https://files.support.epson.com/docid/cpd5/cpd50895.pdf#page=55). Verify the descriptor, report and a duplex scan before relying on it. |
+| FF-640 Wi-Fi | `.unavailable` | USB scanner. |
+| Other 79 listed models, either transport | `.unverified` | No confirmed matching press trace. An Epson button assignment or a shared USB ID alone cannot establish the wire format. |
+
+For Wi-Fi, use the selected scanner's nonempty INFO serial and freshly located endpoint.
+The serial check takes a brief INFO lock and runs again when the supplied scan session opens.
+Do not substitute the first scanner on a missing or ambiguous match.
+
+```swift
+let button = WiFiScanButton(endpoint: scanner.endpoint, expectedSerialNumber: serial)
+let previous = try await button.startDestination()
+// Only in a separate Claim action after confirming the displayed value:
+// try await button.claim(replacing: previous)
+try await button.withStart(discovery: .unicastOnly, onReady: { /* update UI */ }) { transport in
+    try await ScannerSession.withSession(transport: transport, requiredModel: "FF-680W") { session in
+        try await session.scan(.documentDefaults) { page in /* save both sides */ }
+    }
+}
+```
+
+The iOS default reuses the direct SNMP watcher and creates no multicast group. It needs ordinary
+Local Network access, the scanner's public UDP table and incoming TCP 2968. The transaction ID is
+estimated, so another press can be necessary. See [the handshake](#the-scan-button-over-wi-fi).
+Only opt into `.multicastAndUnicast` on iOS when signed with
+[`com.apple.developer.networking.multicast`](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
+The [document example](../Examples/WiFiDocuments/Sources/WiFiDocuments/Documents.swift) uses only PhastPhotoWiFi.
+Use the [Wi-Fi Start check](../Examples/WiFiStartCheck/README.md) for an on-device test with explicit claim and restore.
+
+A temporary listener can reuse **this app's existing registration**. There is no confirmed way to
+receive presses with an empty slot or a different registered name. Never borrow another receiver's
+name. Starring, reconnecting, listening and cancellation must leave the slot alone. Store the exact
+prior value privately per scanner after explicit consent. A separate user action can call
+`try await button.restore(previous: previous)`. Passing nil requests an empty slot, which remains
+unverified on firmware. Claim and restore compare the current value, check the device, compare again,
+write once and verify. SNMP v1 cannot make this atomic. Avoid concurrent edits. If the result is
+uncertain, read again before deciding what to do. Never restore automatically during cleanup.
+
+For M-series iPads, embed [driver build 24](../Drivers/PhastPhotoUSBDriver/README.md) with the
+existing entitlements. Reconnect the USB cable after updating the driver. Build 23 can crash on a press.
+Choose one fresh `USBTransport.Attachment` and inspect its `startCapability`.
+A changed registry ID requires fresh selection. Arming sends no bulk command.
+
+```swift
+try await attachment.withStart(onReady: { /* armed */ }, onEvent: { event in
+    // .start, .stop or .unknown while waiting
+}) { usb in
+    try await ScannerSession.withSession(transport: usb) { session in
+        try await session.scan(.documentDefaults) { page in /* save both sides */ }
+    }
+}
+```
+
+The helper stops reading at the first Start and releases on return, error or cancellation.
+For continuous reports beside a scan, use one `scanButtonEvents()` consumer on the open transport
+instead. Stop reports remain provisional. Do not depend on the physical Stop button for cancellation.
+The FF-680W's first press after sleep may only wake it.
+
+Before marking a model verified, test two attached or visible scanners, a press on the unselected
+unit, sleep, repeated presses, two duplex sheets, cancellation, manual takeover, unplug and reconnect.
+For Wi-Fi unplug USB, confirm the prior receiver survives listening and verify that a changed receiver
+blocks restoration. Record only model, firmware, OS, transport and redacted results.
+
 ### The Scan button over USB
 
 `USBTransport.scanButtonEvents()` listens on USB interrupt endpoint `0x83` and decodes packets. To wait for one Start
@@ -413,7 +491,7 @@ do {
 }
 ```
 
-- **Mac only.** On an iPad the stream fails at once: the driver extension has no call for the interrupt endpoint yet.
+- On iPadOS use the selected attachment and updated driver described above.
 - A [Windows USB capture](https://github.com/ryanhunt/phastphotoswift/blob/e1c579dfbde35effd6f643bf9a1ba8d3474d73be/docs/PROTOCOL.md#what-epsons-software-does-on-windows-usb-capture)
   confirmed the eight-byte Start packet `01 01 00 00 00 00 00 00` with no setup command. The first press after
   sleep only woke the scanner. The capture saw no Stop packet while idle.

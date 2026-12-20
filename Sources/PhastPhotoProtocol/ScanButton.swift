@@ -1,6 +1,6 @@
 import Foundation
 
-/// Button reports on USB interrupt endpoint `0x83`. Windows and macOS confirmed the exact FF-680W Start report,
+/// Button reports on USB interrupt endpoint `0x83`. Windows, macOS and iPadOS confirmed the exact FF-680W Start report,
 /// `01 01 00 00 00 00 00 00`. A press after sleep only wakes the scanner.
 /// The reported Stop format (`02 00 ...`) still needs an FF-680W hardware check during a scan.
 public enum ScanButtonEvent: Hashable, Sendable {

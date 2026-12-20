@@ -18,17 +18,32 @@ the app ships this driver, the user turns it on in Settings, and `USBTransport` 
 
 ## What it does
 
-`PhastPhotoUSBDriver` matches interface 0 of the scanner (VID `0x04B8` = 1208, PID `0x016B` = 363; a second
-personality, `PhastPhotoUSBDriverESCI2`, matches interface 0 of the other ESC/I-2 models in `ScannerModel.all` with
+`PhastPhotoUSBDriver` matches interface 0 of the scanner (VID `0x04B8` = 1208, PID `0x016B` = 363; the FF-640 has a
+separate single-product personality, PID `0x015F`, so iPadOS can filter by model even when it hides registry
+properties. `PhastPhotoUSBDriverESCI2` matches interface 0 of the remaining models in `ScannerModel.all` with
 `idProductArray`, **untested**), opens it, and takes the first bulk OUT and IN pipes its descriptors name (`0x01`
 and `0x82` on the FF-680W, also the fallback). `PhastPhotoUSBUserClient` is the app's connection, with
-three calls defined in `Sources/CPhastPhotoDriverKit/include/PhastPhotoUSBProtocol.h`:
+calls defined in `Sources/CPhastPhotoDriverKit/include/PhastPhotoUSBProtocol.h`:
 
 | Selector | In | Out |
 |---|---|---|
 | write | timeout (ms); the bytes | |
 | read | max length, timeout (ms) | byte count; the bytes |
 | reset | | (the driver is torn down and started again) |
+| button start | | queues one asynchronous interrupt read |
+| button poll | | ready flag and eight report bytes |
+| button cancel | | discards any result and aborts a pending interrupt read |
+
+Rebuild and embed driver build 24 or later for button calls. No entitlement changes are needed.
+Reconnect USB after updating the host. A connected scanner can keep the old driver active.
+Build 23 crashed on interrupt completion. See [the iPadOS hardware run](../../docs/PROTOCOL.md#start-on-ipados). The driver requires interrupt IN `0x83` with
+eight-byte packets. This matches the FF-680W capture. FF-640 descriptors and reports remain unverified.
+A missing endpoint leaves bulk scanning available and the button call returns unsupported.
+
+Arm before any bulk command. Poll checks the completion of that one USB request. It never waits for
+a press or sends a scanner command. The app must rearm after consuming a report. Cancellation and
+disconnect clear the retained completion action before aborting the interrupt pipe, so late completions
+cannot deliver an old report to a new listener. The interrupt read never takes the bulk transfer guard.
 
 Transfers are at most 1 MiB, the block size the session asks the scanner for. One app connection at a time:
 a second app gets "in use". When an app closes its connection, or quits, mid-transfer, the driver aborts that

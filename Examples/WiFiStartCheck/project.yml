@@ -1,0 +1,39 @@
+name: StartCheck
+packages:
+  PhastPhoto:
+    path: ../..
+targets:
+  StartCheck:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [StartCheck.swift]
+    configFiles:
+      Debug: ../PhastPhotoHarness/Config/Harness.xcconfig
+      Release: ../PhastPhotoHarness/Config/Harness.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HARNESS_BUNDLE_ID)
+        SWIFT_VERSION: "6.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "1.0"
+    info:
+      path: Info.plist
+      properties:
+        NSLocalNetworkUsageDescription: Find your FF-680W and receive its Start button over Wi-Fi.
+        NSBonjourServices: [_scanner._tcp]
+        CFBundleDisplayName: Wi-Fi Start
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    dependencies:
+      - package: PhastPhoto
+        product: PhastPhotoWiFi
+      - package: PhastPhoto
+        product: PhastPhotoProtocol

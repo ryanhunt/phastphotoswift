@@ -19,6 +19,7 @@
 		61B2134DFF371E127D44B70B /* PrintProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DCDBEC65C836ACAEB0E45E3 /* PrintProcessor.swift */; };
 		63EE68D997791F3FB85E4A02 /* PhastPhotoPipeline in Frameworks */ = {isa = PBXBuildFile; productRef = 8B1707DEBB868F9A35F6C5BE /* PhastPhotoPipeline */; };
 		6AA0C7DAC1F9B29B70330ABE /* HarnessModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 313F284C37D5D2283440C00F /* HarnessModel.swift */; };
+		72A72418A4C5172D81D6A47E /* USBStartCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA0B054FD25D05FCEC460DF /* USBStartCheck.swift */; };
 		74544E986880508AEE4523A8 /* PhastPhotoUSBDriver.iig in Sources */ = {isa = PBXBuildFile; fileRef = 0CC21CE0A37233E598A4E5F6 /* PhastPhotoUSBDriver.iig */; };
 		78D144EB707D528EFCFF23FB /* PhastPhotoVision in Frameworks */ = {isa = PBXBuildFile; productRef = 049A7927950C255370052B43 /* PhastPhotoVision */; };
 		7D9DB70B294417BD638CC759 /* MemoryMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDC12800A05FE30E3356BED4 /* MemoryMeter.swift */; };
@@ -32,6 +33,7 @@
 		B6D2B32955153F39043E1E9D /* SampleScans.swift in Sources */ = {isa = PBXBuildFile; fileRef = 580D1240EE0235A2252A4244 /* SampleScans.swift */; };
 		C04D67D65C17B84EF4EC772D /* PhastPhotoImaging in Frameworks */ = {isa = PBXBuildFile; productRef = FD1ABBE1A9C74D5B41099DB2 /* PhastPhotoImaging */; };
 		C51872564CAD2BE9B26A65C1 /* PhastPhotoScanner in Frameworks */ = {isa = PBXBuildFile; productRef = 994E993418E93D578D10FF8F /* PhastPhotoScanner */; };
+		C62D174CAD4FB5702A478559 /* USBStartCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA0B054FD25D05FCEC460DF /* USBStartCheck.swift */; };
 		C8D3DC5AD1533D1C865FC1F7 /* HarnessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9140961206F95C3063201972 /* HarnessApp.swift */; };
 		CC2788444292FA9B8E8C0CEA /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA59CC4694B19A922B5AEFAD /* ContentView.swift */; };
 		CCA9D20DF37059BC6B209575 /* PhastPhotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 27E6395EACAE47C53EF8B87A /* PhastPhotoProtocol */; };
@@ -79,6 +81,7 @@
 		7AC6A244077CFF7AC8DF298C /* PhastPhotoUSBDriver.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PhastPhotoUSBDriver.entitlements; sourceTree = "<group>"; };
 		7CCE6C99765936DAE0AC652A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9140961206F95C3063201972 /* HarnessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarnessApp.swift; sourceTree = "<group>"; };
+		9DA0B054FD25D05FCEC460DF /* USBStartCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBStartCheck.swift; sourceTree = "<group>"; };
 		A3168F896D7E1D5CAB5C9EDC /* Storage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Storage.swift; sourceTree = "<group>"; };
 		C46BA8F8B2381519EC92F004 /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
 		D56056BBAB2B9D487A3F1F65 /* PhastPhotoUSBUserClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = PhastPhotoUSBUserClient.cpp; sourceTree = "<group>"; };
@@ -151,6 +154,7 @@
 				6DCDBEC65C836ACAEB0E45E3 /* PrintProcessor.swift */,
 				580D1240EE0235A2252A4244 /* SampleScans.swift */,
 				A3168F896D7E1D5CAB5C9EDC /* Storage.swift */,
+				9DA0B054FD25D05FCEC460DF /* USBStartCheck.swift */,
 			);
 			path = PhastPhotoHarness;
 			sourceTree = "<group>";
@@ -357,6 +361,7 @@
 				FEF326829511B5E7F7D60BFB /* PrintProcessor.swift in Sources */,
 				492897B01A6E31A540DD38D6 /* SampleScans.swift in Sources */,
 				E1F20C110D6D5ABF28A13BEC /* Storage.swift in Sources */,
+				72A72418A4C5172D81D6A47E /* USBStartCheck.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -383,6 +388,7 @@
 				61B2134DFF371E127D44B70B /* PrintProcessor.swift in Sources */,
 				B6D2B32955153F39043E1E9D /* SampleScans.swift in Sources */,
 				99E766C3ABE737F44FC43555 /* Storage.swift in Sources */,
+				C62D174CAD4FB5702A478559 /* USBStartCheck.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
