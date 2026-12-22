@@ -67,29 +67,41 @@ extension ScanProvenance {
     /// readers stop at the packet's end and don't show it. This cuts the chunk there.
     static func trimmingXMPChunk(ofPNG png: Data) -> Data {
         let bytes = [UInt8](png)
-        func bigEndian(_ value: Int) -> [UInt8] { [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) } }
-        var out = bytes.prefix(8), i = 8
+        func bigEndian(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(truncatingIfNeeded: value).bigEndian) { Data($0) } }
+        var out = Data(bytes.prefix(8)), i = 8
         while i + 12 <= bytes.count {
-            let length = bytes[i ..< i + 4].reduce(0) { $0 << 8 | Int($1) }
+            var length = 0
+            for byte in bytes[i ..< i + 4] { length = length << 8 | Int(byte) }
             guard i + 12 + length <= bytes.count else { return png }  // not a PNG as we know it: leave it alone
             let chunk = Data(bytes[(i + 4) ..< (i + 8 + length)])  // type and data, which the checksum covers
             i += 12 + length
             if chunk.starts(with: Data("iTXtXML:com.adobe.xmp\0".utf8)), let end = chunk.range(of: Data("<?xpacket end=".utf8)),
                let close = chunk.range(of: Data("?>".utf8), in: end.upperBound ..< chunk.endIndex), close.upperBound < chunk.endIndex {
                 let kept = chunk[..<close.upperBound]
-                out += bigEndian(kept.count - 4) + kept + bigEndian(crc32(kept))
+                out.append(bigEndian(kept.count - 4))
+                out.append(kept)
+                out.append(bigEndian(crc32(kept)))
             } else {
-                out += bytes[(i - 12 - length) ..< i]
+                out.append(contentsOf: bytes[(i - 12 - length) ..< i])
             }
         }
-        return Data(out + bytes[min(i, bytes.count)...])
+        out.append(contentsOf: bytes[min(i, bytes.count)...])
+        return out
     }
 
     /// The checksum of a PNG chunk.
     static func crc32(_ data: Data) -> Int {
-        Int(~data.reduce(UInt32.max) { crc, byte in
-            (0 ..< 8).reduce(crc ^ UInt32(byte)) { value, _ in value & 1 == 1 ? value >> 1 ^ 0xEDB8_8320 : value >> 1 }
-        })
+        // Plain statements: Swift 6.3 gives up type-checking this as one expression.
+        var crc = UInt32.max
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0 ..< 8 {
+                let carry = crc & 1
+                crc >>= 1
+                if carry == 1 { crc ^= 0xEDB8_8320 }
+            }
+        }
+        return Int(~crc)
     }
 
     /// The metadata of an image that has a serial number, to edit; nil if it has none.
