@@ -331,6 +331,8 @@ All 20 series below are **untested** on USB and Wi-Fi. The package recognises th
 product IDs. A printer with no automatic document feeder can only be queried. A printer with
 a feeder must also advertise compatible JPEG and scan settings. The package uses ESC/I-2 only.
 On iPad the USB driver matches interface 0, which may belong to another printer function.
+An ET-2710 has answered `info`, `capa` and `status` over Wi-Fi. It has no feeder, so this package
+cannot scan with it ([details](PROTOCOL.md#et-2710-queries)).
 
 | Family | Listed series |
 |---|---|
