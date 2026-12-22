@@ -5,7 +5,10 @@ import Foundation
 /// ``ScannerSession`` serialises exchanges, so a transport needs no locking of its own.
 public protocol ScannerTransport: Sendable {
     /// Connect and claim the scanner (Wi-Fi: read the hello and lock). Does not enter ESC/I-2 mode;
-    /// ``ScannerSession`` does that.
+    /// ``ScannerSession`` does that, and never overlaps two calls.
+    ///
+    /// The session cancels the task to give an attempt up. Then either throw, holding nothing, or finish: the session
+    /// calls ``close()`` after an `open()` that returned, not after one that threw.
     func open() async throws
 
     /// Send `chunks`, then read the reply: at most `replyLength` bytes.

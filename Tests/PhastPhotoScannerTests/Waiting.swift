@@ -7,11 +7,16 @@ let patience: Duration = .seconds(10)
 
 /// Polls `condition` until it holds (true) or `limit` passes (false). Waits for an event, not for a fixed time:
 /// use it in place of a sleep that hopes the other task has got far enough.
+///
+/// A process whose threads are all busy can sleep through the whole limit, and then what it waits for had no turn
+/// either. So it also takes a number of looks to give up.
 func eventually(within limit: Duration = patience, _ condition: () async -> Bool) async throws -> Bool {
     let deadline = ContinuousClock.now + limit
+    var looks = 0
     while true {
         if await condition() { return true }
-        if ContinuousClock.now >= deadline { return false }
+        looks += 1
+        if looks >= 500, ContinuousClock.now >= deadline { return false }
         try await Task.sleep(for: .milliseconds(2))
     }
 }

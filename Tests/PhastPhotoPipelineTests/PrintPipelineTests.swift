@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import os
 import Testing
 @testable import PhastPhotoImaging
 @testable import PhastPhotoPipeline
@@ -372,5 +374,91 @@ struct LoneWordAnalyzer: PrintAnalyzer {
         let result = try await PrintPipeline(analyzer: FakeAnalyzer(backText: "Grandma 1975")).process(print)
         #expect(result.saved.map(\.side) == [.a, .b])
         #expect(try PhotoMetadata.read(from: result.saved[1].jpeg).date == "1975-01-01")
+    }
+}
+
+/// The scanner's serial number, which `scan --metadata-serial` (or an app) wrote into the raw scan, must not follow
+/// the scan into the files people share.
+@Suite struct SerialNumberPipelineTests {
+    static let serial = "TEST000000"
+
+    /// `jpeg` with a serial number: with the rest of the provenance, or with nothing else to notice it by.
+    static func marked(_ jpeg: Data, alone: Bool) throws -> Data {
+        try alone ? serialOnly(jpeg)
+            : ScanProvenance(make: "Epson", model: "FF-680W", serialNumber: serial, resolution: 50).write(to: jpeg)
+    }
+
+    private static func serialOnly(_ jpeg: Data) throws -> Data {
+        let metadata = CGImageMetadataCreateMutable()
+        CGImageMetadataSetValueWithPath(metadata, nil, "exifEX:BodySerialNumber" as CFString, serial as CFString)
+        let out = try PhotoMetadata.rewrite(try #require(CGImageSourceCreateWithData(jpeg as CFData, nil)), merging: metadata)
+        #expect(ScanProvenance.read(from: out) == nil)
+        return out
+    }
+
+    static func hasSerial(_ data: Data) -> Bool { data.range(of: Data(serial.utf8)) != nil }
+
+    /// Picture, back and enhanced copy, cropped here or by the scanner (those are saved as sent otherwise), with metadata
+    /// and rotation to write or neither.
+    @Test(arguments: [false, true], [false, true])
+    func removedFromEverySavedFileByDefault(alone: Bool, hardwareCropped: Bool) async throws {
+        let picture = try Self.marked(Scans.picture(), alone: alone), back = try Self.marked(Scans.backWithStamp(), alone: alone)
+        #expect(Self.hasSerial(picture) && Self.hasSerial(back))
+        for (metadata, turn) in [(PhotoMetadata(), 0), (PhotoMetadata(album: "Holidays", date: "1986"), 90)] {
+            for keep in [false, true] {
+                let settings = PrintPipelineSettings(duplicates: .off, enhancement: EnhancementOptions(), metadata: metadata,
+                                                     keepSerialNumber: keep)
+                let analyzer = FakeAnalyzer(rotation: RotationDecision(degrees: turn, decided: true))
+                let result = try await PrintPipeline(settings: settings, analyzer: analyzer)
+                    .process(index: 0, mode: .both, picture: picture, back: back, hardwareCropped: hardwareCropped)
+                let savedPicture = try #require(result.picture?.saved), savedBack = try #require(result.back?.saved)
+                for file in [savedPicture.jpeg, try #require(savedPicture.enhanced), savedBack.jpeg] {
+                    #expect(Self.hasSerial(file) == keep)
+                    #expect(try PhotoMetadata.read(from: file).album == metadata.album)
+                    #expect((ScanProvenance.read(from: file)?.model == "FF-680W") == !alone)
+                }
+                #expect(PhotoOrientation.rotation(of: savedPicture.jpeg) == turn)
+                #expect(result.withheld.isEmpty)
+                #expect(result.warnings.isEmpty)
+            }
+        }
+        #expect(PrintPipelineSettings().keepSerialNumber == false)
+    }
+
+    /// Fails the removals whose numbers (from 0, in the order the pipeline makes files) are given.
+    private static func failing(_ failures: Set<Int>) -> @Sendable (Data) throws -> Data {
+        struct Failure: Error { var serial = SerialNumberPipelineTests.serial }  // an error that would give it away
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        return { data in
+            let call = calls.withLock { $0 += 1; return $0 - 1 }
+            if failures.contains(call) { throw Failure() }
+            return try ScanProvenance.removingSerialNumber(from: data)
+        }
+    }
+
+    /// A file that may still have the serial isn't returned as saved. The others are, and the report doesn't say what the
+    /// serial is. Files are made in the order back, picture, enhanced copy.
+    @Test(arguments: [([0], ["back"]), ([1], ["picture"]), ([2], ["enhanced copy"]), ([0, 1, 2], ["back", "picture"])]
+        as [(Set<Int>, [String])])
+    func aFileThatCannotBeClearedIsWithheld(failures: Set<Int>, missing: [String]) async throws {
+        var pipeline = PrintPipeline(settings: .init(duplicates: .off, enhancement: EnhancementOptions()), analyzer: FakeAnalyzer())
+        pipeline.removeSerialNumber = Self.failing(failures)
+        let result = try await pipeline.process(index: 0, mode: .both, picture: Self.marked(Scans.picture(), alone: false),
+                                                back: Self.marked(Scans.backWithStamp(), alone: false))
+        #expect((result.back == nil) == missing.contains("back"))
+        #expect((result.picture == nil) == missing.contains("picture"))
+        #expect((result.picture?.saved?.enhanced == nil) == (missing.contains("picture") || missing.contains("enhanced copy")))
+        #expect(result.saved.allSatisfy { !Self.hasSerial($0.jpeg) && !($0.enhanced.map(Self.hasSerial) ?? false) })
+        #expect(result.withheld.map(\.message) == missing.map { "\($0) not saved: couldn't remove the scanner's serial number from it" })
+        #expect(result.warnings == result.withheld.map(\.message))
+    }
+
+    /// Asked to keep it, the pipeline doesn't look.
+    @Test func keepingItNeedsNoCheck() async throws {
+        var pipeline = PrintPipeline(settings: .init(duplicates: .off, keepSerialNumber: true), analyzer: FakeAnalyzer())
+        pipeline.removeSerialNumber = Self.failing([0, 1, 2])
+        let result = try await pipeline.process(index: 0, mode: .fast, picture: Self.marked(Scans.picture(), alone: true), back: nil)
+        #expect(Self.hasSerial(try #require(result.picture?.saved).jpeg))
+        #expect(result.withheld.isEmpty)
     }
 }

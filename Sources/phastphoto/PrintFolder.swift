@@ -16,8 +16,8 @@ import PhastPhotoVision
 ///
 /// With a `provenance` (`--metadata`), every saved JPEG carries it (``ScanProvenance``). A raw that already
 /// carries provenance (from `scan --metadata`) keeps it in its copies, with or without `--metadata`, and the
-/// saved size and side are brought up to date so the copy never repeats the raw's. A serial number the raw
-/// carries is dropped from the copies unless `keepSerialNumber` (`--metadata-serial`).
+/// saved size and side are brought up to date so the copy never repeats the raw's. The pipeline drops a serial number
+/// the raw carries from the copies unless `keepSerialNumber` (`--metadata-serial`), and a copy it can't clear isn't saved.
 ///
 /// Pictures already in `OUT` (not its subfolders, not backs) are the duplicate candidates, so prints saved
 /// earlier in the same run count. Processing errors are reported per print and never stop the run: the raw
@@ -30,6 +30,8 @@ actor PrintFolder {
         var skipped = 0
         var duplicates = 0
         var failed = 0
+        /// Files not saved because the scanner's serial number couldn't be removed from them.
+        var withheld = 0
     }
 
     let directory: URL
@@ -39,6 +41,7 @@ actor PrintFolder {
     let keepSerialNumber: Bool
     private let pipeline: PrintPipeline
     private let duplicateIndex: DuplicateIndex
+    private let removeSerialNumber: @Sendable (Data) throws -> Data
     private let log: @Sendable (String) -> Void
     private var warmUp: Bool
     private var assembler: PrintAssembler
@@ -53,6 +56,7 @@ actor PrintFolder {
     ///     about a minute on Apple silicon). Off in tests, which inject an analyzer.
     init(directory: URL, mode: SideMode, settings: PrintPipelineSettings, analyzer: any PrintAnalyzer = VisionAnalyzer(),
          stamp: String, provenance: ScanProvenance? = nil, keepSerialNumber: Bool = false, warmUp: Bool = true,
+         removeSerialNumber: @escaping @Sendable (Data) throws -> Data = { try ScanProvenance.removingSerialNumber(from: $0) },
          log: @escaping @Sendable (String) -> Void = { print($0) }) {
         self.directory = directory
         self.provenance = provenance
@@ -61,12 +65,17 @@ actor PrintFolder {
         self.stamp = stamp
         self.warmUp = warmUp
         self.log = log
+        self.removeSerialNumber = removeSerialNumber
         assembler = PrintAssembler(mode: mode)
         let index = DuplicateIndex(file: directory.appending(path: Self.duplicateCache))
         duplicateIndex = index
-        pipeline = PrintPipeline(settings: settings, analyzer: analyzer, findDuplicate: { jpeg in
+        var settings = settings
+        settings.keepSerialNumber = keepSerialNumber
+        var pipeline = PrintPipeline(settings: settings, analyzer: analyzer, findDuplicate: { jpeg in
             try index.findDuplicate(ofJPEG: jpeg, in: PrintFolder.savedPictures(in: directory))
         })
+        pipeline.removeSerialNumber = removeSerialNumber
+        self.pipeline = pipeline
     }
 
     /// Pictures saved in `directory` itself: `.jpg`, not a back.
@@ -120,7 +129,8 @@ actor PrintFolder {
             if let back = result.back { parts.append(try save(back, number: number, what: "back")) }
             if let picture = result.picture { parts.append(try save(picture, number: number, what: "picture")) }
             if !result.backText.isEmpty { parts.append("back text: \(result.backText.replacingOccurrences(of: "\n", with: " / "))") }
-            if parts.isEmpty { parts.append("nothing to save") }
+            totals.withheld += result.withheld.count  // the warnings say which
+            if parts.isEmpty { parts.append(result.withheld.isEmpty ? "nothing to save" : "nothing saved") }
             log("\(label): " + parts.joined(separator: "; "))
             for warning in result.warnings { log("\(label): warning: \(warning)") }
         } catch {
@@ -157,7 +167,8 @@ actor PrintFolder {
     }
 
     /// `jpeg` with ``provenance`` written in: the file's own provenance (the raw scan's) first, this folder's for
-    /// what it lacks, the software always this folder's. A file that can't be stamped is saved as it is.
+    /// what it lacks, the software always this folder's. A file that can't be stamped is saved as it is: the pipeline
+    /// has already taken out the serial number, and a stamp must not be able to bring one back.
     private func stamped(_ jpeg: Data, side: ScanSide) -> Data {
         let carried = ScanProvenance.read(from: jpeg)
         guard provenance != nil || carried != nil else { return jpeg }  // nothing asked for, nothing to update
@@ -171,11 +182,11 @@ actor PrintFolder {
             merged.software = provenance.software ?? merged.software
         }
         merged.side = side == .b ? "picture" : "back"
-        if !keepSerialNumber { merged.serialNumber = nil }
-        do { return try merged.write(to: jpeg, removingSerialNumber: !keepSerialNumber) } catch {
-            log("note: couldn't write the scan metadata: \(describe(error))")
+        guard let stamped = try? merged.write(to: jpeg), let stamped = keepSerialNumber ? stamped : try? removeSerialNumber(stamped) else {
+            log("note: couldn't write the scan metadata")
             return jpeg
         }
+        return stamped
     }
 
     /// Writes `data` as `name` in `folder`, never over an existing file (`-2`, `-3`, ... before the extension).

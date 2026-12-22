@@ -2,8 +2,11 @@ import Foundation
 import PhastPhotoProtocol
 
 public enum ScannerError: Error, Sendable, LocalizedError {
-    /// Another client holds the scanner. If nothing else is scanning, a previous session didn't release it:
-    /// switch the scanner off and on.
+    /// Another client holds the scanner: it said so, or turned the lock down. If nothing else is scanning, a previous
+    /// session didn't release it: switch the scanner off and on. A scanner that doesn't answer is ``timedOut`` instead.
+    ///
+    /// `holder` is that client's network address, if the scanner gave it. Keep it private: ``errorDescription`` leaves it
+    /// out, but describing the error itself doesn't.
     case busy(holder: String?)
     case connectionFailed(String)
     case connectionClosed
@@ -21,8 +24,8 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     case noData(Duration)
     /// A body read returned no bytes before the body was complete.
     case emptyReply
-    /// A scan is running (or another exchange holds the wire): the session handles one exchange at a time,
-    /// and a scan owns it until it ends.
+    /// The session is still opening, or a scan is running: whichever it is owns the session until it ends. From a
+    /// transport: another call is still claiming the scanner.
     case sessionBusy
     /// The device answered `INFO` with a model the session doesn't accept (or none): by default, one not in
     /// `ScannerModel.all`.
@@ -33,9 +36,9 @@ public enum ScannerError: Error, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .busy(let holder):
-            "The scanner is in use by \(holder ?? "another client"). If nothing else is scanning, a previous "
-                + "session didn't release it: switch the scanner off and on."
+        case .busy:
+            "The scanner is in use by another client. If nothing else is scanning, a previous session didn't release it: "
+                + "switch the scanner off and on."
         case .connectionFailed(let reason):
             "Couldn't connect to the scanner: \(reason)" + (reason.last.map { ".?!".contains($0) } == true ? "" : ".")
         case .connectionClosed: "The scanner closed the connection."
@@ -49,7 +52,7 @@ public enum ScannerError: Error, Sendable, LocalizedError {
         case .scanFailed(let fields): "Scan error: \(fields)."
         case .noData(let duration): "No data from the scanner for \(duration)."
         case .emptyReply: "The scanner sent an empty reply."
-        case .sessionBusy: "A scan is running on this session; wait for it to finish (or stop it) first."
+        case .sessionBusy: "The scanner session is still opening or scanning; wait for it to finish (or stop the scan) first."
         case .unsupportedModel(let model):
             "This is \(model.map { "a \($0)" } ?? "an unknown scanner"), which this app doesn't accept. This package drives "
                 + "Epson's ESC/I-2 scanners and has been tested with the FastFoto FF-680W only."

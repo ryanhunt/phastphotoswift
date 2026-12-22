@@ -61,8 +61,9 @@ driver dependencies. The macOS test `WiFiDocumentTests` uses a simulated scanner
 - **Wi-Fi**. In the app's Info.plist, explain why the app needs the local network in
   `NSLocalNetworkUsageDescription`. List `_scanner._tcp` in `NSBonjourServices` for discovery.
 - **Sandboxed Mac apps**. Enable `com.apple.security.network.client` for Wi-Fi and
-  `com.apple.security.network.server` to accept Wi-Fi Start connections. For USB, enable
-  `com.apple.security.device.usb`.
+  `com.apple.security.network.server` to accept Wi-Fi Start connections. **USB doesn't work in the sandbox**: macOS 27.3.1
+  refuses `USBTransport`, even with `com.apple.security.device.usb`, and the error says the scanner is in use by another
+  app. Use Wi-Fi, or an app without the sandbox ([results](../Examples/SandboxProbe/README.md#results)).
 - **USB on iPad**. Use an M-series iPad and embed the [driver extension](../Drivers/PhastPhotoUSBDriver/README.md).
   Add `com.apple.developer.driverkit.communicates-with-drivers` to the app. Enable the driver in
   Settings → General → Drivers. To distribute it, request the DriverKit USB Transport entitlement
@@ -174,8 +175,15 @@ pixels with the tags. The fields, tags and PDF keys are the same as `ScanProvena
 information dictionary (`Subject`, `Creator`, `Producer`, `Keywords`, `CreationDate`), through PDFKit for an
 existing PDF or as `CGContext` auxiliary info for one you draw. An existing PDF keeps its own `Subject` and
 `Creator`, and keywords are merged; PDFKit on macOS 26 overwrites `Producer` and the dates. The serial number is
-written only if you set it, never into PDFs, and `write(to:removingSerialNumber:)` strips one from copies you
-share.
+written only if you set it, never into PDFs.
+
+**The serial number stays out of processed files.** `PrintPipeline` removes a serial the scan carries from every
+picture, back and enhanced copy it returns, and reads each file back to check. If it can't be sure, it doesn't return
+that file: the side is `nil`, `ProcessedPrint.withheld` lists it, and `warnings` has a message without the serial. The
+scan you passed in is unchanged, so keep it and try again. Set `PrintPipelineSettings.keepSerialNumber` to leave serials
+in. For copies you make yourself, `ScanProvenance.removingSerialNumber(from:)` does the same check and throws when it
+fails; `hasSerialNumber(in:)` only looks. Both cover EXIF `BodySerialNumber` and XMP `aux:SerialNumber`. They don't make
+a file anonymous: titles, places, maker notes and other tags stay.
 
 ```swift
 let info = try await session.info()
@@ -193,7 +201,12 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
   (~5.8 MB per 600 dpi side), so prefer `spooledPages(_:to:)`.
 - **One thing at a time.** A session runs one exchange at a time: queries during a scan throw `sessionBusy`.
   `stopAfterCurrentPrint()` stops cleanly after the print that is feeding; `close()` cancels a running scan
-  (`CAN `) before `FIN `.
+  (`CAN `) before `FIN `. Don't await `close()` inside a scan's page handler: each would wait for the other.
+- **Opening and closing can overlap.** `open()` calls made at the same time share one attempt and its result.
+  Cancelling one leaves the others waiting; when all are cancelled, or `close()` is called, the scanner is released
+  and they throw `CancellationError`. `isOpen` turns true only when the scanner has passed its checks and false as
+  soon as a close begins. Queries throw `sessionBusy` before that and `notConnected` after it. A session can be
+  opened again; an `open()` during a close waits for it to finish.
 - **Stay in the foreground on iOS.** A scan that stops polling mid-page jams the scanner, and an unreleased
   session keeps it locked: keep the app active while scanning.
 - **One session per stack.** `withSession` always sends `FIN` and unlocks. A Wi-Fi session that is never
@@ -512,6 +525,10 @@ list, including busy scanners and scanners paired to other receivers. Show `scan
 `scanner.model`. The Bonjour `isAvailable` flag is a hint. For a fresh check, `try await scanner.readAvailability()`
 reads the TCP greeting and reports `.available`, `.busy(holder:)` or `.unknown`. A busy scanner can still
 be registered to this app. Keep the holder's network address private.
+
+`open()` throws `ScannerError.busy(holder:)` only if the scanner's greeting says it is in use, it refuses the lock, or it
+hangs up instead of answering. A scanner that never answers the lock throws `timedOut`, and an answer that makes no sense
+`unexpectedPacket` or `connectionFailed`. The holder's address is in the associated value only, not in the message.
 
 After the user selects a `DiscoveredScanner`, read its registration and health independently.
 Neither read takes a scan lock. Keep the scanner visible if either read fails.
@@ -847,8 +864,9 @@ Pipeline options: `--no-crop`, `--keep-blank-backs`, `--duplicates flag|skip|off
 `--no-rotate`, and metadata `--album`, `--title`, `--description`, `--place`, `--date YYYY[-MM[-DD]]`,
 `--people "A, B"`, `--tags "X, Y"`. Raw scans keep `RawSpool`'s names (`<stamp>_scan_007_back.jpg`), which is
 how `process` pairs a back with its picture; any other JPEG is processed as a picture of its own. Each print's
-result is printed (saved files, skipped sides and why, back text, rotation, duplicates); a print that fails is
-reported, the run carries on, and the exit status is 1. The first Vision call at a new path can take about a
+result is printed (saved files, skipped sides and why, back text, rotation, duplicates); a print that fails, or a
+file not saved because the serial number couldn't be removed, is reported and counted, the run carries on, and the
+exit status is 1. The first Vision call at a new path can take about a
 minute while models load (`VisionWarmUp`). Release builds (`swift run -c release`) process prints many times
 faster than Debug.
 
@@ -856,8 +874,8 @@ faster than Debug.
 scan time, dpi, colour and side (the pixels are the scanner's, but the files are no longer byte for byte what it
 sent). Processed copies of such raws keep that, with their own size and side, whether or not `process` is given
 `--metadata`; `process --metadata` also stamps raws that carry nothing. `--metadata-serial` adds the serial number
-(it identifies your scanner): processed copies drop a serial their raw carries unless `--metadata-serial` is given
-to that run too. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
+(it identifies your scanner): processed copies drop a serial their raw carries, even one that is all the metadata it
+has, unless `--metadata-serial` is given to that run too. A copy the serial can't be removed from isn't saved. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
 A page that can't be stamped is saved without it, with a note; it never stops a scan.
 
 ```bash

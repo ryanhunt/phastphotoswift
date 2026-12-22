@@ -223,6 +223,160 @@ import UniformTypeIdentifiers
         #expect(ScanProvenance.read(from: onlyDropped)?.firmwareVersion == "18.60")
     }
 
+    // MARK: Serial numbers
+
+    /// The tags a serial can be in, with what is written in each.
+    static let serialTags = ["exifEX:BodySerialNumber", "aux:SerialNumber"]
+    static let serial = "TEST000000"
+
+    /// An image whose only metadata is a serial number in `tags`: no make, model or date, so ``ScanProvenance/read(from:)``
+    /// finds nothing in it.
+    static func serialOnly(_ type: UTType, tags: [String] = [serialTags[0]]) throws -> Data {
+        let metadata = CGImageMetadataCreateMutable()
+        ScanProvenance.registerAux(metadata)
+        for tag in tags { #expect(CGImageMetadataSetValueWithPath(metadata, nil, tag as CFString, serial as CFString)) }
+        let out = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil))
+        let image = RGBImage(width: 40, height: 24) { x, y in RGB(UInt8(x * 6), UInt8(y * 10), 90) }
+        CGImageDestinationAddImageAndMetadata(destination, image.cgImage(), metadata, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        return out as Data
+    }
+
+    static func contains(_ serial: String = serial, in data: Data) -> Bool { data.range(of: Data(serial.utf8)) != nil }
+
+    /// The compressed picture, to show it wasn't encoded again. nil for a TIFF, which is.
+    static func compressed(_ data: Data, _ type: UTType) -> Data? {
+        if type == .jpeg { return scanData(of: data) }
+        guard type == .png else { return nil }
+        let bytes = [UInt8](data)
+        var i = 8, out = Data()
+        while i + 8 <= bytes.count {  // the IDAT chunks, joined (from scansnipswift's tests)
+            let length = bytes[i ..< i + 4].reduce(0) { $0 << 8 | Int($1) }
+            if bytes[(i + 4) ..< (i + 8)].elementsEqual("IDAT".utf8) { out.append(contentsOf: bytes[(i + 8) ..< (i + 8 + length)]) }
+            i += 12 + length
+        }
+        return out
+    }
+
+    @Test(arguments: [UTType.jpeg, .png, .tiff], [[serialTags[0]], [serialTags[1]], serialTags])
+    func removesASerialThatIsAllThereIs(type: UTType, tags: [String]) throws {
+        let original = try Self.serialOnly(type, tags: tags)
+        #expect(ScanProvenance.read(from: original) == nil)
+        #expect(Self.contains(in: original))
+        #expect(try ScanProvenance.hasSerialNumber(in: original))
+        for removed in [try ScanProvenance.removingSerialNumber(from: original),
+                        try ScanProvenance().write(to: original, removingSerialNumber: true),
+                        try ScanProvenance(side: "back").write(to: original, removingSerialNumber: true)] {
+            #expect(try !ScanProvenance.hasSerialNumber(in: removed))
+            #expect(!Self.contains(in: removed))
+            #expect(Self.compressed(removed, type) == Self.compressed(original, type))
+            #expect(try RGBImage.decode(removed).pixels == RGBImage.decode(original).pixels)
+        }
+    }
+
+    /// Looking for a serial changes nothing: a file without one comes back byte for byte.
+    @Test(arguments: [UTType.jpeg, .png, .tiff]) func aFileWithoutASerialIsNotRewritten(type: UTType) throws {
+        for file in [try Self.serialOnly(type, tags: []), try Self.full.write(to: Self.serialOnly(type, tags: []))] {
+            #expect(try !ScanProvenance.hasSerialNumber(in: file))
+            #expect(try ScanProvenance.removingSerialNumber(from: file) == file)
+        }
+    }
+
+    /// Only the serial goes: the photo's date, title, back text, keywords, orientation and colour profile stay, and so
+    /// does the rest of the provenance.
+    @Test(arguments: [UTType.jpeg, .png, .tiff]) func removingASerialKeepsTheRest(type: UTType) throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let pixels = RGBImage(width: 40, height: 24) { x, y in RGB(UInt8(x * 6), UInt8(y * 10), 90) }
+        let image = try #require(pixels.cgImage().copy(colorSpace: p3))
+        let out = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination))
+        let photo = PhotoMetadata(title: "Beach", description: "Written on back: Mom 1986", album: "Box 3", date: "1986-07-04")
+        var provenance = Self.full
+        provenance.serialNumber = Self.serial
+        let original = try provenance.write(to: PhotoMetadata.write(photo, to: out as Data))
+        #expect(Self.contains(in: original))
+
+        let removed = try ScanProvenance.removingSerialNumber(from: original)
+        #expect(!Self.contains(in: removed))
+        #expect(try PhotoMetadata.read(from: removed) == PhotoMetadata.read(from: original))
+        #expect(try PhotoMetadata.read(from: removed).date == "1986-07-04")
+        #expect(try PhotoMetadata.read(from: removed).description == "Written on back: Mom 1986")
+        #expect(Self.properties(removed)[kCGImagePropertyOrientation] as? Int == 6)
+        #expect(Self.properties(removed)[kCGImagePropertyProfileName] as? String
+                == Self.properties(original)[kCGImagePropertyProfileName] as? String)
+        #expect(Self.properties(removed)[kCGImagePropertyProfileName] as? String == "Display P3")
+        var expected = try #require(ScanProvenance.read(from: original))
+        #expect(expected.serialNumber == Self.serial)
+        expected.serialNumber = nil
+        #expect(ScanProvenance.read(from: removed) == expected)
+        #expect(Self.compressed(removed, type) == Self.compressed(original, type))
+        #expect(try RGBImage.decode(removed).pixels == RGBImage.decode(original).pixels)
+    }
+
+    /// A rewrite that fails, or that says it worked but left the tag in, is an error that doesn't name the serial.
+    @Test func aSerialThatStaysIsAnError() throws {
+        struct Failure: Error {}
+        let original = try Self.serialOnly(.jpeg)
+        #expect(throws: Failure.self) { try ScanProvenance.removingSerialNumber(from: original) { _ in throw Failure() } }
+        #expect(throws: SerialNumberRemovalError()) { try ScanProvenance.removingSerialNumber(from: original) { $0 } }
+        #expect(throws: (any Error).self) { try ScanProvenance.removingSerialNumber(from: original) { _ in Data("junk".utf8) } }
+        #expect(throws: PhotoMetadataError.unreadableImage) { try ScanProvenance.removingSerialNumber(from: Data("junk".utf8)) }
+        #expect(throws: PhotoMetadataError.unreadableImage) { try ScanProvenance.hasSerialNumber(in: Data()) }
+        // no tag left, but the text is still in the file
+        let hidden = try Self.serialOnly(.jpeg, tags: []) + Data(Self.serial.utf8)
+        #expect(try !ScanProvenance.hasSerialNumber(in: hidden))
+        #expect(throws: SerialNumberRemovalError()) { try ScanProvenance.removingSerialNumber(from: original) { _ in hidden } }
+        let message = try #require(SerialNumberRemovalError().errorDescription)
+        #expect(message.contains("serial number") && !message.contains(Self.serial))
+    }
+
+    /// ImageIO left the end of a PNG's old XMP packet, serial and all, behind a shorter new one. Only that is cut.
+    @Test func aPNGKeepsNoneOfItsOldXMP() throws {
+        #expect(ScanProvenance.crc32(Data("IEND".utf8)) == 0xAE42_6082)  // as in every PNG
+        let encoded = try Self.serialOnly(.png, tags: Self.serialTags)
+        #expect(ScanProvenance.trimmingXMPChunk(ofPNG: encoded) == encoded)
+        let png = try ScanProvenance.removingSerialNumber(from: encoded)
+        #expect(ScanProvenance.trimmingXMPChunk(ofPNG: png) == png)
+        // The same file with 20 stale bytes after its packet comes back as it was.
+        let end = try #require(png.range(of: Data("<?xpacket end=\"r\"?>".utf8)))
+        let type = try #require(png.range(of: Data("iTXt".utf8)))
+        var stale = png
+        stale.insert(contentsOf: Data(repeating: 0x41, count: 20), at: end.upperBound)
+        let length = end.upperBound - type.upperBound + 20
+        stale.replaceSubrange((type.lowerBound - 4) ..< type.lowerBound, with: withUnsafeBytes(of: UInt32(length).bigEndian) { Data($0) })
+        #expect(ScanProvenance.trimmingXMPChunk(ofPNG: stale) == png)
+        for broken in [Data(), Data(png.prefix(png.count / 2)), Data("not a png".utf8)] {
+            #expect(ScanProvenance.trimmingXMPChunk(ofPNG: broken) == broken)
+        }
+    }
+
+    /// A TIFF is encoded again to take a serial out, which must not undo what is being written.
+    @Test func aStampedTIFFTakesTheNewResolution() throws {
+        let original = try ScanProvenance(serialNumber: Self.serial, resolution: 300).write(to: Self.serialOnly(.tiff))
+        #expect(ScanProvenance.read(from: try Self.full.write(to: original, removingSerialNumber: true))?.resolution == 600)
+        let kept = try ScanProvenance.removingSerialNumber(from: original)
+        #expect(Self.properties(kept)[kCGImagePropertyDPIWidth] as? Double == 300)
+        #expect(Self.properties(kept)[kCGImagePropertyDPIHeight] as? Double == 300)
+    }
+
+    /// Rewriting a TIFF writes one image: rather than drop the other pages, refuse.
+    @Test func aMultipageTIFFIsRefusedNotCut() throws {
+        let metadata = CGImageMetadataCreateMutable()
+        CGImageMetadataSetValueWithPath(metadata, nil, Self.serialTags[0] as CFString, Self.serial as CFString)
+        let image = RGBImage(width: 40, height: 24, fill: RGB(9, 99, 199)).cgImage()
+        for serialPage in 0 ... 1 {
+            let out = NSMutableData()
+            let destination = try #require(CGImageDestinationCreateWithData(out, UTType.tiff.identifier as CFString, 2, nil))
+            for page in 0 ... 1 { CGImageDestinationAddImageAndMetadata(destination, image, page == serialPage ? metadata : nil, nil) }
+            try #require(CGImageDestinationFinalize(destination))
+            #expect(try ScanProvenance.hasSerialNumber(in: out as Data))
+            #expect(throws: SerialNumberRemovalError()) { try ScanProvenance.removingSerialNumber(from: out as Data) }
+        }
+    }
+
     @Test(arguments: ["America/St_Johns", "Asia/Kolkata", "America/Los_Angeles", "UTC"])
     func offsetsRoundTrip(zone: String) throws {
         let provenance = ScanProvenance(model: "FF-680W", scannedAt: Self.when, timeZone: TimeZone(identifier: zone)!)
@@ -385,6 +539,18 @@ import UniformTypeIdentifiers
         provenance.serialNumber = "TEST000000"
         let written = try provenance.writePDF(to: Self.syntheticPDF())
         #expect(!String(decoding: written, as: UTF8.self).contains("TEST000000"))
+
+        // A serial alone says nothing about the scan, and the document's own keywords and dates aren't its to change.
+        let serialOnly = ScanProvenance(serialNumber: Self.serial)
+        #expect(!Self.contains(in: try serialOnly.writePDF(to: Self.syntheticPDF())))
+        let before = Self.syntheticPDF(info: [kCGPDFContextKeywords: "family, 1986"])
+        let after = try serialOnly.writePDF(to: before)
+        #expect(!Self.contains(in: after))
+        #expect(Self.savedKeywords(after) == "family, 1986, scan")
+        if #available(macOS 27, iOS 27, *) {  // PDFKit on macOS 26 sets its own dates
+            let dates = [before, after].map { PDFDocument(data: $0)?.documentAttributes?[PDFDocumentAttribute.creationDateAttribute] as? Date }
+            #expect(dates[0] != nil && dates[0] == dates[1])
+        }
     }
 
     @Test func coreGraphicsInfo() throws {

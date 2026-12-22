@@ -51,9 +51,9 @@ struct USBStaleData: Error {}
 /// Ports `_usb_device`, `_enter_usb`, `_xfer` and `command` (upstream ff680w.py:504-515, 567-630, commit a041a3f).
 ///
 /// **macOS** talks to the device with IOUSBHost. Epson's driver and Epson Scan claim the interface too; while
-/// one of them holds it, ``open()`` fails with ``interfaceInUseMessage``. A sandboxed Mac app needs the
-/// `com.apple.security.device.usb` entitlement (Xcode: App Sandbox, Hardware, USB); without it the device can be
-/// seen but not opened, which looks like "in use by another app".
+/// one of them holds it, ``open()`` fails with ``interfaceInUseMessage``. **It doesn't work in the App Sandbox:** macOS
+/// refuses the interface even with the `com.apple.security.device.usb` entitlement, so the scanner can be seen but not
+/// opened, with the same error as "in use by another app" (macOS 27.3.1, 23 Dec 2026, `Examples/SandboxProbe`).
 ///
 /// **iPadOS** (M-series iPads, iPadOS 16 or later) has no USB API for apps: the app ships the PhastPhoto USB
 /// driver extension (`Drivers/PhastPhotoUSBDriver`), the user enables it in Settings, and this transport talks

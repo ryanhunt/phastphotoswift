@@ -26,6 +26,10 @@ import PhastPhotoProtocol
 /// ``ScannerError/sessionBusy``. ``close()`` cancels a running scan (`CAN `), waits for it to end, and only
 /// then sends `FIN `.
 ///
+/// **One opening and one closing at a time.** Overlapping ``open()`` calls share one attempt and its result, and
+/// overlapping ``close()`` calls one release. Until the scanner has passed its checks ``isOpen`` is false and
+/// everything else throws ``ScannerError/sessionBusy``; once a close begins, it throws ``ScannerError/notConnected``.
+///
 /// **On iOS a scan needs the app in the foreground.** The scanner is driven by polling over a socket the
 /// system suspends in the background; a print stopped mid-page jams the scanner. Keep the screen awake
 /// while scanning and use ``stopAfterCurrentPrint()`` rather than a hard cancel when you can.
@@ -62,14 +66,35 @@ public actor ScannerSession {
     public nonisolated let pollTimeout: Duration
     /// Which `INFO` `#PRD` the scanner must report after ``open()``.
     public nonisolated let requiredModel: ModelRequirement
-    public private(set) var isOpen = false
+    /// Whether the scanner is connected, has passed its checks and is not being closed.
+    public var isOpen: Bool { state == .ready || state == .scanning }
     /// Whether a scan owns the session. Other commands throw ``ScannerError/sessionBusy`` meanwhile.
-    public private(set) var isScanning = false
+    public var isScanning: Bool { state == .scanning || state == .closing(scanRunning: true) }
+
+    private enum State: Equatable {
+        case closed
+        /// One attempt (``runOpening()``) connects and checks the scanner; every ``open()`` meanwhile waits for it.
+        case opening
+        case ready
+        case scanning
+        /// Nothing new starts, and one caller releases the scanner; an ``open()`` waits until it has. A connection
+        /// that failed goes through here too. `scanRunning` until the scan being closed has sent its `CAN `.
+        case closing(scanRunning: Bool)
+    }
+
+    private var state = State.closed
+    /// The scanner took `FS X`, so it is owed a `FIN ` before the transport closes.
+    private var finishOwed = false
+    private var openTask: Task<Void, Never>?
+    private var openers: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var nextOpener = 0
+    /// Calls waiting for a close that is under way.
+    private var closeWaiters: [CheckedContinuation<Void, Never>] = []
 
     private var cachedInfo: ScannerInfo?
     private var stopRequested = false
     private var abortRequested = false
-    private var scanEndWaiters: [CheckedContinuation<Void, Never>] = []
+    private var scanEndWaiter: CheckedContinuation<Void, Never>?
     private var wireBusy = false
     private var wireWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -103,49 +128,172 @@ public actor ScannerSession {
         }
     }
 
+    // MARK: - Opening and closing
+
     /// Connect, claim the scanner, switch it to ESC/I-2, and check its model against ``requiredModel`` (`INFO` `#PRD`;
     /// throws ``ScannerError/unsupportedModel(_:)`` and releases the scanner otherwise).
+    ///
+    /// Calls that overlap share one attempt and get the same result, error included. Cancelling one of them ends its
+    /// wait and leaves the attempt to the others. When the last has been cancelled the attempt is given up, and that
+    /// call throws `CancellationError` once the scanner is free again. ``close()`` gives it up for all of them.
+    /// An open that arrives while the session is closing waits, then connects afresh.
     public func open() async throws {
-        guard !isOpen else { return }
-        try await transport.open()
-        do {
-            try await enterControlMode()
-            isOpen = true
-            // DHCP may have reassigned the address while waiting for a press.
-            #if canImport(Network)
-            let startSerial = (transport as? NetworkTransport)?.startSerial
-            #else
-            let startSerial: String? = nil
-            #endif
-            if requiredModel != .unchecked || startSerial != nil {
-                let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
-                guard requiredModel.accepts(info.productName) else { throw ScannerError.unsupportedModel(info.productName) }
-                #if canImport(Network)
-                try WiFiScanButton.checkSerial(startSerial, actual: info.serialNumber)
-                #endif
-                cachedInfo = info
+        while true {
+            switch state {
+            case .ready, .scanning:
+                return
+            case .closing:
+                await closeEnded()
+            case .closed, .opening:
+                try Task.checkCancellation()
+                return try await joinOpening()
             }
-        } catch {
-            if isOpen { _ = try? await exchange(.finish) }
-            isOpen = false
-            await transport.close()
-            throw error
         }
     }
 
-    /// Leave ESC/I-2 mode and release the scanner. A running scan is cancelled first (`CAN `) and awaited.
+    /// Wait for the attempt at opening, starting it if there is none.
+    private func joinOpening() async throws {
+        let id = nextOpener
+        nextOpener += 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                openers[id] = continuation
+                guard openTask == nil else { return }
+                state = .opening
+                // The session's own task: cancelling the call that started it must not end it for the others.
+                openTask = Task { await self.runOpening() }
+            }
+        } onCancel: {
+            Task { await self.openerCancelled(id) }
+        }
+    }
+
+    private func openerCancelled(_ id: Int) {
+        guard let opener = openers[id] else { return }  // it has its answer already
+        if openers.count > 1 {
+            openers[id] = nil
+            opener.resume(throwing: CancellationError())
+        } else {
+            abandonOpening()  // the last one waits until the attempt has let go of the scanner
+        }
+    }
+
+    /// The attempt stops at its next step, releases what it took and answers its callers with a `CancellationError`.
+    private func abandonOpening() {
+        if state == .opening { beginClosing() }
+        openTask?.cancel()
+    }
+
+    private func runOpening() async {
+        var failure: Error?
+        do {
+            try await transport.open()
+            do {
+                let info = try await checkScanner()
+                cachedInfo = info
+                state = .ready
+            } catch {
+                failure = openingFailure(error)
+                beginClosing()
+                await release()
+            }
+        } catch {
+            failure = openingFailure(error)
+        }
+        openTask = nil
+        if failure != nil { endClosing() }
+        let waiting = openers.values
+        openers = [:]
+        for opener in waiting {
+            if let failure { opener.resume(throwing: failure) } else { opener.resume() }
+        }
+    }
+
+    /// Whatever a transport throws when it is interrupted, an attempt that was given up was cancelled.
+    private func openingFailure(_ error: Error) -> Error { state == .opening ? error : CancellationError() }
+
+    /// Enter ESC/I-2 and check that this is the scanner that was asked for. Returns its `INFO`, if that was needed.
+    private func checkScanner() async throws -> ScannerInfo? {
+        func checkNotAbandoned() throws { if state != .opening { throw CancellationError() } }
+
+        try checkNotAbandoned()
+        try await enterControlMode()
+        finishOwed = true
+        try checkNotAbandoned()
+        // DHCP may have reassigned the address while waiting for a press.
+        #if canImport(Network)
+        let startSerial = (transport as? NetworkTransport)?.startSerial
+        #else
+        let startSerial: String? = nil
+        #endif
+        guard requiredModel != .unchecked || startSerial != nil else { return nil }
+        let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
+        try checkNotAbandoned()
+        guard requiredModel.accepts(info.productName) else { throw ScannerError.unsupportedModel(info.productName) }
+        #if canImport(Network)
+        try WiFiScanButton.checkSerial(startSerial, actual: info.serialNumber)
+        #endif
+        return info
+    }
+
+    /// Leave ESC/I-2 mode and release the scanner. A running scan is cancelled first (`CAN `) and awaited, and an
+    /// ``open()`` still under way is given up. Returns once the scanner is free, also when another call is
+    /// closing the session already.
+    ///
+    /// Never await this in a scan's `onPage` handler: it waits for the scan, and the scan for the handler. Call
+    /// ``stopAfterCurrentPrint()`` there instead.
     public func close() async {
-        if isScanning {
+        switch state {
+        case .closing:
+            return await closeEnded()
+        case .opening:
+            abandonOpening()
+            return await closeEnded()
+        case .scanning:
             abortRequested = true
-            await withCheckedContinuation { scanEndWaiters.append($0) }
+            beginClosing(scanRunning: true)
+            await withCheckedContinuation { scanEndWaiter = $0 }
+        case .ready, .closed:  // closed: the transport may still have been opened by hand
+            beginClosing()
         }
-        if isOpen {
-            _ = try? await exchange(.finish)
-            isOpen = false
-        }
+        await release()
+        endClosing()
+    }
+
+    /// From here on nothing new starts and ``release()`` is the caller's to do, followed by ``endClosing()``.
+    private func beginClosing(scanRunning: Bool = false) {
+        state = .closing(scanRunning: scanRunning)
         cachedInfo = nil
+    }
+
+    /// Say `FIN `, if the scanner is owed one, and release the transport. The exchange on the wire finishes first;
+    /// the ones queued behind it find the session closing.
+    private func release() async {
+        await acquireWire()
+        if finishOwed {
+            finishOwed = false
+            _ = try? await exchangeOnWire(.finish)
+        }
+        releaseWire()
         await transport.close()
     }
+
+    private func endClosing() {
+        state = .closed
+        let waiting = closeWaiters
+        closeWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    private func closeEnded() async {
+        await withCheckedContinuation { closeWaiters.append($0) }
+    }
+
+    // For tests: what is waiting, so that they can overlap calls without sleeping and hoping.
+    var openCallers: Int { openers.count }
+    var closeCallers: Int { closeWaiters.count }
+    var queuedExchanges: Int { wireWaiters.count }
+    var isEnding: Bool { state == .closing(scanRunning: false) || state == .closing(scanRunning: true) }
 
     // MARK: - Commands
 
@@ -154,25 +302,34 @@ public actor ScannerSession {
         guard ack == Data([ESCI2.acknowledge]) else { throw ScannerError.didNotEnterCommandMode }
     }
 
+    /// Throws unless the session is free for a query, a scan or maintenance.
+    private func requireReady() throws {
+        switch state {
+        case .ready: return
+        case .opening, .scanning: throw ScannerError.sessionBusy
+        case .closed, .closing: throw ScannerError.notConnected
+        }
+    }
+
     /// Send a command (and parameter block); returns the reply header and the whole body.
     ///
-    /// One exchange (header and whole body) is on the wire at a time: concurrent callers queue. While a scan
-    /// is running this throws ``ScannerError/sessionBusy``.
+    /// One exchange (header and whole body) is on the wire at a time: concurrent callers queue. While the session is
+    /// opening or a scan is running this throws ``ScannerError/sessionBusy``.
     public func command(_ command: ESCI2Command, parameters: Data = Data()) async throws -> (header: ESCI2ReplyHeader, body: Data) {
-        guard !isScanning else { throw ScannerError.sessionBusy }
-        return try await exchange(command, parameters: parameters, allowDuringScan: false)
+        try requireReady()
+        return try await exchange(command, parameters: parameters, isQuery: true)
     }
 
     /// The scanner never sends more than was asked for, so the 64-byte header comes first and the body is
     /// pulled with further reads. Holds the wire until the body is complete: another command in between
-    /// would hit a scanner with an unread body (and a real one stops answering).
+    /// would hit a scanner with an unread body (and a real one stops answering). Whoever owns the session (the attempt at
+    /// opening it, or its scan) may exchange at any time; a query only while nobody does.
     private func exchange(
-        _ command: ESCI2Command, parameters: Data = Data(), allowDuringScan: Bool = true
+        _ command: ESCI2Command, parameters: Data = Data(), isQuery: Bool = false
     ) async throws -> (header: ESCI2ReplyHeader, body: Data) {
         await acquireWire()
         defer { releaseWire() }
-        if !allowDuringScan, isScanning { throw ScannerError.sessionBusy }  // a scan began while this waited
-        guard isOpen else { throw ScannerError.notConnected }
+        if isQuery { try requireReady() }  // a scan or a close began while this waited
         return try await exchangeOnWire(command, parameters: parameters)
     }
 
@@ -213,8 +370,7 @@ public actor ScannerSession {
     }
 
     private func query(_ command: ESCI2Command) async throws -> ESCI2Fields {
-        guard !isScanning else { throw ScannerError.sessionBusy }
-        return ESCI2Fields(parsing: try await exchange(command, allowDuringScan: false).body)
+        ESCI2Fields(parsing: try await self.command(command).body)
     }
 
     /// The listed model connected, from the `INFO` read by ``open()``. `nil` before then, with
@@ -263,11 +419,10 @@ public actor ScannerSession {
     }
 
     private func maintenance(change: MaintenanceChange?) async throws -> ScannerHealth {
-        guard !isScanning else { throw ScannerError.sessionBusy }
+        try requireReady()
         await acquireWire()
         defer { releaseWire() }
-        guard isOpen else { throw ScannerError.notConnected }
-        guard !isScanning else { throw ScannerError.sessionBusy }
+        try requireReady()  // a scan or a close began while this waited
         guard let delay = transport.maintenanceModeDelay else { throw ScannerError.maintenanceUnavailable }
         try Task.checkCancellation()
         let control: ScannerInfo
@@ -297,9 +452,13 @@ public actor ScannerSession {
             }
             try await enterControlMode()
         } catch {
-            isOpen = false
-            cachedInfo = nil
-            await transport.close()
+            finishOwed = false  // which mode the scanner is in is unknown: send it nothing more
+            // Otherwise a close is waiting for the wire, and releases the transport when it gets it.
+            if state == .ready {
+                beginClosing()
+                await transport.close()
+                endClosing()
+            }
             throw error
         }
         try Task.checkCancellation()
@@ -337,8 +496,7 @@ public actor ScannerSession {
 
     /// The scanner's `STAT`, with the reply header's `#nrd` (not ready) as well as the body's `#ERR`.
     public func status() async throws -> ScannerStatus {
-        guard !isScanning else { throw ScannerError.sessionBusy }
-        return Self.status(from: try await exchange(.status, allowDuringScan: false))
+        Self.status(from: try await command(.status))
     }
 
     // MARK: - Scanning
@@ -350,21 +508,20 @@ public actor ScannerSession {
     /// cancelled on the scanner (`CAN `) and the error is rethrown; that is a hard cancel, and quitting
     /// mid-page can jam the scanner. To stop cleanly call ``stopAfterCurrentPrint()``.
     ///
-    /// Throws ``ScannerError/sessionBusy`` if a scan is already running on this session, and
+    /// Throws ``ScannerError/sessionBusy`` if the session is still opening or already scanning, and
     /// ``ScannerError/noDocumentFeeder(_:)`` if `INFO` lists no feeder (an all-in-one with only a flatbed).
     ///
     /// ``ScanSettings/blockSize`` is lowered to the connected model's ``ScannerModel/maximumBlockSize``.
     @discardableResult
     public func scan(_ settings: ScanSettings, onPage: @Sendable (ScannedPage) async throws -> Void) async throws -> ScanSummary {
-        guard isOpen else { throw ScannerError.notConnected }
-        guard !isScanning else { throw ScannerError.sessionBusy }
+        try requireReady()
         if settings.fastFotoColor, model != .ff680w {
             throw ScannerError.fastFotoRequiresFF680W
         }
         if let info = cachedInfo, !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
         var settings = settings
         if let limit = model?.maximumBlockSize, let size = settings.blockSize, size > limit { settings.blockSize = limit }
-        isScanning = true
+        state = .scanning
         stopRequested = false
         abortRequested = false
         defer { endScan() }
@@ -447,12 +604,11 @@ public actor ScannerSession {
     }
 
     private func endScan() {
-        isScanning = false
+        state = state == .scanning ? .ready : .closing(scanRunning: false)
         stopRequested = false
         abortRequested = false
-        let waiters = scanEndWaiters
-        scanEndWaiters = []
-        for waiter in waiters { waiter.resume() }
+        scanEndWaiter?.resume()
+        scanEndWaiter = nil
     }
 
     /// Poll `IMG ` until the transfer is finished. Never stop while it returns empty replies: stopping early

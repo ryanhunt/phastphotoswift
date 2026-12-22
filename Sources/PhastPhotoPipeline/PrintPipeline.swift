@@ -34,10 +34,15 @@ public struct PrintPipelineSettings: Equatable, Sendable {
     public var metadata: PhotoMetadata
     /// Applied to the picture before duplicate checking and enhancement. Backs keep their own colour space.
     public var pictureColor: JPEGColorPolicy
+    /// Leave a scanner serial number the scan carries in the saved files. Off by default: it identifies the scanner,
+    /// and these are the files people share. Turned off, a file that may still carry one isn't returned
+    /// (``ProcessedPrint/withheld``).
+    public var keepSerialNumber: Bool
 
     public init(crop: Bool = true, skipBlankBacks: Bool = true, blankThreshold: Double = BackPolicy.blankThreshold,
                 duplicates: DuplicateMode = .flag, enhancement: EnhancementOptions? = nil, autoRotate: Bool = true,
-                metadata: PhotoMetadata = PhotoMetadata(), pictureColor: JPEGColorPolicy = .preserve) {
+                metadata: PhotoMetadata = PhotoMetadata(), pictureColor: JPEGColorPolicy = .preserve,
+                keepSerialNumber: Bool = false) {
         self.crop = crop
         self.skipBlankBacks = skipBlankBacks
         self.blankThreshold = blankThreshold
@@ -46,6 +51,7 @@ public struct PrintPipelineSettings: Equatable, Sendable {
         self.autoRotate = autoRotate
         self.metadata = metadata
         self.pictureColor = pictureColor
+        self.keepSerialNumber = keepSerialNumber
     }
 }
 
@@ -102,7 +108,21 @@ public enum SideOutcome: Sendable {
     }
 }
 
-/// One print after the pipeline. A side the mode doesn't keep (or didn't scan) is `nil`.
+/// A file the pipeline made but didn't return, because the scanner's serial number may still be in it.
+public struct WithheldOutput: Hashable, Sendable {
+    public var side: ScanSide
+    /// Only the picture's enhanced copy was withheld. A withheld picture takes its copy with it.
+    public var isEnhancedCopy: Bool
+
+    /// For people. Never contains the serial number.
+    public var message: String {
+        let what = isEnhancedCopy ? "enhanced copy" : side == .b ? "picture" : "back"
+        return "\(what) not saved: couldn't remove the scanner's serial number from it"
+    }
+}
+
+/// One print after the pipeline. A side the mode doesn't keep (or didn't scan) is `nil`, and so is one that is
+/// ``withheld``.
 public struct ProcessedPrint: Sendable {
     public var index: Int
     /// Writing read from the back (human-text filtered), "" when none or not read.
@@ -113,6 +133,10 @@ public struct ProcessedPrint: Sendable {
     public var picture: SideOutcome?
     /// Steps that failed without stopping the print, such as a Vision timeout.
     public var warnings: [String]
+    /// Files missing from ``back``, ``picture`` or ``ProcessedSide/enhanced`` because the scanner's serial number
+    /// couldn't be removed from them (``PrintPipelineSettings/keepSerialNumber``). Their messages are in ``warnings``
+    /// too. The scan still has the side: keep it, and process it again.
+    public var withheld: [WithheldOutput] = []
 
     /// Saved sides in scan order (back first).
     public var saved: [ProcessedSide] { [back, picture].compactMap { $0?.saved } }
@@ -130,6 +154,8 @@ public struct ProcessedPrint: Sendable {
 /// 8. Auto-rotation (pictures): faces, then the scene.
 /// 9. Metadata (the picture gets "Written on back: ..." and a date from it if none was set), then the
 ///    orientation tag, on the file and its enhanced copy.
+/// 10. Not in ffscan: a scanner serial number the scan carries is taken out of each file
+///     (``PrintPipelineSettings/keepSerialNumber``). The scan passed in is not changed.
 ///
 /// All pixel work is in stored orientation. Nothing is written to disk: the caller saves ``ProcessedSide/jpeg``
 /// and ``ProcessedSide/enhanced``. Process prints in scan order, saving each before the next, so a later
@@ -143,6 +169,8 @@ public struct PrintPipeline: Sendable {
     public var analyzer: any PrintAnalyzer
     /// Needed for ``DuplicateMode/flag`` and ``DuplicateMode/skip``; without one, no duplicate check runs.
     public var findDuplicate: DuplicateFinder?
+    /// Returns a file without a serial number, or throws if it can't be sure. Replaced in tests.
+    package var removeSerialNumber: @Sendable (Data) throws -> Data = { try ScanProvenance.removingSerialNumber(from: $0) }
 
     public init(settings: PrintPipelineSettings = PrintPipelineSettings(), analyzer: any PrintAnalyzer = VisionAnalyzer(),
                 findDuplicate: DuplicateFinder? = nil) {
@@ -196,19 +224,23 @@ public struct PrintPipeline: Sendable {
         // 2. Side filter; then each kept side in scan order.
         if let back, mode.keeps(.a) {
             result.back = try await processBack(back, crop: backCrop, hardwareCropped: backHardwareCropped, sides: sides,
-                                                backText: result.backText, backReadFailed: backReadFailed)
+                                                backText: result.backText, backReadFailed: backReadFailed,
+                                                withheld: &result.withheld)
         }
         if let picture, mode.keeps(.b) {
             result.picture = try await processPicture(picture, hardwareCropped: pictureHardwareCropped, sides: sides,
-                                                      backText: result.backText, warnings: &result.warnings)
+                                                      backText: result.backText, warnings: &result.warnings,
+                                                      withheld: &result.withheld)
         }
+        result.warnings += result.withheld.map(\.message)
         return result
     }
 
     // MARK: - Sides
 
     private func processBack(_ raw: Data, crop: RGBImage?, hardwareCropped: Bool, sides: BackPolicy.Sides,
-                             backText: String, backReadFailed: Bool) async throws -> SideOutcome {
+                             backText: String, backReadFailed: Bool,
+                             withheld: inout [WithheldOutput]) async throws -> SideOutcome? {
         let (image, jpeg) = try cropped(raw, reusing: crop, hardwareCropped: hardwareCropped)
         var ink: Double?
         if settings.skipBlankBacks, sides != .back {  // the only rule for a back (`app.py:443`)
@@ -221,14 +253,18 @@ public struct PrintPipeline: Sendable {
             if let skip, !(backReadFailed && skip.isBlankBack) { return .skipped(SkipReason(skip)) }
         }
         let metadata = settings.metadata
-        return .saved(ProcessedSide(side: .a, jpeg: try Self.finish(jpeg, metadata: metadata, rotation: 0),
-                                    enhanced: nil, enhancementSteps: [],
+        guard let file = withoutSerialNumber(try Self.finish(jpeg, metadata: metadata, rotation: 0)) else {
+            withheld.append(WithheldOutput(side: .a, isEnhancedCopy: false))
+            return nil
+        }
+        return .saved(ProcessedSide(side: .a, jpeg: file, enhanced: nil, enhancementSteps: [],
                                     rotation: RotationDecision(degrees: 0, decided: false), duplicateOf: nil,
                                     metadata: metadata, ink: ink))
     }
 
     private func processPicture(_ raw: Data, hardwareCropped: Bool, sides: BackPolicy.Sides, backText: String,
-                                warnings: inout [String]) async throws -> SideOutcome {
+                                warnings: inout [String],
+                                withheld: inout [WithheldOutput]) async throws -> SideOutcome? {
         let (image, jpeg) = try settings.pictureColor.process(raw, crop: settings.crop && !hardwareCropped)
 
         // 5. Fast mode: a blank face-down side is the back of a print loaded face up.
@@ -275,10 +311,21 @@ public struct PrintPipeline: Sendable {
         // 9. Metadata with the back's writing, then the orientation tag.
         let date = BackText.date(from: backText).map(String.init(describing:)) ?? ""
         let metadata = settings.metadata.merging(backText: backText, dateFromBackText: date)
+        guard let file = withoutSerialNumber(try Self.finish(jpeg, metadata: metadata, rotation: rotation.degrees)) else {
+            withheld.append(WithheldOutput(side: .b, isEnhancedCopy: false))
+            return nil
+        }
+        var copy: Data?
+        if let enhanced {
+            copy = withoutSerialNumber(try Self.finish(enhanced, metadata: metadata, rotation: rotation.degrees))
+            if copy == nil {
+                withheld.append(WithheldOutput(side: .b, isEnhancedCopy: true))
+                steps = []
+            }
+        }
         return .saved(ProcessedSide(
-            side: .b, jpeg: try Self.finish(jpeg, metadata: metadata, rotation: rotation.degrees),
-            enhanced: try enhanced.map { try Self.finish($0, metadata: metadata, rotation: rotation.degrees) },
-            enhancementSteps: steps, rotation: rotation, duplicateOf: duplicateOf, metadata: metadata, ink: ink))
+            side: .b, jpeg: file, enhanced: copy, enhancementSteps: steps, rotation: rotation, duplicateOf: duplicateOf,
+            metadata: metadata, ink: ink))
     }
 
     // MARK: - Helpers
@@ -293,6 +340,12 @@ public struct PrintPipeline: Sendable {
         guard settings.crop else { return (try RGBImage.decode(raw), raw) }
         let image = try crop ?? AutoCrop.crop(RGBImage.decode(raw)).image
         return (image, try image.jpegData(quality: 0.95, copyingMetadataFrom: raw))
+    }
+
+    /// 10. The finished file without a serial number, unless the settings keep it; nil if that can't be made sure of.
+    /// The error is dropped: whatever threw it had the serial in hand.
+    private func withoutSerialNumber(_ jpeg: Data) -> Data? {
+        settings.keepSerialNumber ? jpeg : try? removeSerialNumber(jpeg)
     }
 
     /// Metadata (only when there is some, like `write_metadata`) and then the orientation tag (only when
