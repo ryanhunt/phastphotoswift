@@ -9,8 +9,8 @@ import IOUSBHost
 #endif
 
 /// What ``USBTransport`` needs from the USB stack: bulk writes and reads on the scanner's interface. On macOS
-/// that is IOUSBHost (``IOUSBHostPipes``); on iPadOS it is the PhastPhoto USB driver extension
-/// (``DriverKitPipes``). Tests supply a fake, because the real ones need the scanner.
+/// that is IOUSBHost (``IOUSBHostPipes``) or, in the App Sandbox, IOUSBLib (``IOUSBLibPipes``); on iPadOS it is the
+/// PhastPhoto USB driver extension (``DriverKitPipes``). Tests supply a fake, because the real ones need the scanner.
 protocol USBPipes: Sendable {
     /// One bulk OUT transfer of exactly `data` (endpoint `0x01`). Throws ``ScannerError/timedOut`` on timeout:
     /// `timeout`, or the pipes' own when `nil`.
@@ -50,10 +50,10 @@ struct USBStaleData: Error {}
 ///
 /// Ports `_usb_device`, `_enter_usb`, `_xfer` and `command` (upstream ff680w.py:504-515, 567-630, commit a041a3f).
 ///
-/// **macOS** talks to the device with IOUSBHost. Epson's driver and Epson Scan claim the interface too; while
-/// one of them holds it, ``open()`` fails with ``interfaceInUseMessage``. **It doesn't work in the App Sandbox:** macOS
-/// refuses the interface even with the `com.apple.security.device.usb` entitlement, so the scanner can be seen but not
-/// opened, with the same error as "in use by another app" (macOS 27.3.1, 23 Dec 2026, `Examples/SandboxProbe`).
+/// **macOS** talks to the device with IOUSBHost, or with IOUSBLib in the App Sandbox, where macOS refuses IOUSBHost
+/// (`Examples/SandboxProbe`). ``backend`` says which; it is chosen when the transport is made and never changes. A
+/// sandboxed app needs the `com.apple.security.device.usb` entitlement. Epson's driver and Epson Scan claim the interface
+/// too; while one of them holds it, ``open()`` fails with ``interfaceInUseMessage``.
 ///
 /// **iPadOS** (M-series iPads, iPadOS 16 or later) has no USB API for apps: the app ships the PhastPhoto USB
 /// driver extension (`Drivers/PhastPhotoUSBDriver`), the user enables it in Settings, and this transport talks
@@ -91,6 +91,8 @@ public actor USBTransport: ScannerTransport {
         + "that was interrupted. Switch the scanner off and on, then try again."
     public static let interfaceInUseMessage =
         "The scanner's USB connection is in use by another app (Epson Scan?). Quit it and try again."
+    public static let sandboxMessage =
+        "macOS doesn't let this app use USB. A sandboxed app needs the com.apple.security.device.usb entitlement."
     public static let interfaceMissingMessage =
         "The scanner is on USB but its scanner interface isn't available yet: wait a few seconds, or unplug it and plug it in again."
 
@@ -110,6 +112,17 @@ public actor USBTransport: ScannerTransport {
     /// read waits this long when nothing is pending, which is the usual case.
     nonisolated let probeTimeout: Duration
 
+    /// The macOS API a transport reaches the scanner with.
+    public enum Backend: String, Sendable, Hashable, CaseIterable {
+        /// IOUSBHost.framework. macOS refuses it in the App Sandbox.
+        case ioUSBHost
+        /// IOKit's older IOUSBLib plug-in. Works in the App Sandbox with `com.apple.security.device.usb`, and outside it.
+        case ioUSBLib
+    }
+
+    /// The macOS API this transport uses; `nil` when it goes through the iPad driver extension.
+    public nonisolated let backend: Backend?
+
     private let makePipes: @Sendable () async throws -> any USBPipes
     private var pipes: (any USBPipes)?
     // close() can run while the actor is suspended in an open or reset.
@@ -121,8 +134,19 @@ public actor USBTransport: ScannerTransport {
 
     #if os(macOS)
     /// The first scanner on USB with a listed product ID (vendor `0x04B8`; the FF-680W's `0x016B` is tried first).
+    /// Uses ``Backend/automatic``.
     public init(timeout: Duration = .seconds(60)) {
-        self.init(timeout: timeout, settleDelay: .seconds(2)) { try await IOUSBHostPipes.claim(timeout: timeout) }
+        self.init(timeout: timeout, backend: .automatic)
+    }
+
+    /// The same scanner through the macOS API you name. A failure is never retried through the other one.
+    public init(timeout: Duration = .seconds(60), backend: Backend) {
+        self.init(timeout: timeout, settleDelay: .seconds(2), backend: backend) {
+            switch backend {
+            case .ioUSBHost: try await IOUSBHostPipes.claim(timeout: timeout)
+            case .ioUSBLib: try await IOUSBLibPipes.claim(timeout: timeout)
+            }
+        }
     }
     #else
     /// The scanner on USB through the PhastPhoto driver extension the app ships.
@@ -144,9 +168,10 @@ public actor USBTransport: ScannerTransport {
     }
 
     init(timeout: Duration, settleDelay: Duration, firstTransferTimeout: Duration = .seconds(5),
-         recoveryTimeout: Duration = .seconds(2), probeTimeout: Duration = .milliseconds(300),
+         recoveryTimeout: Duration = .seconds(2), probeTimeout: Duration = .milliseconds(300), backend: Backend? = nil,
          makePipes: @escaping @Sendable () async throws -> any USBPipes) {
         self.timeout = timeout
+        self.backend = backend
         self.settleDelay = settleDelay
         self.firstTransferTimeout = min(firstTransferTimeout, timeout)
         self.recoveryTimeout = min(recoveryTimeout, timeout)
@@ -715,7 +740,7 @@ final class IOUSBHostPipes: USBPipes, @unchecked Sendable {
     /// The scanner interface of `device`: picked among its children in the registry
     /// (``USBTransport/scannerInterface(among:)``), or interface 0 by matching when none are listed there. The caller
     /// releases it.
-    private static func scannerInterface(of device: (service: io_service_t, productID: Int)) throws -> io_service_t {
+    static func scannerInterface(of device: (service: io_service_t, productID: Int)) throws -> io_service_t {
         let candidates = interfaces(of: device.service)
         let number = USBTransport.scannerInterface(among: candidates.map { ($0.number, $0.interfaceClass) })
         var chosen: io_service_t?
