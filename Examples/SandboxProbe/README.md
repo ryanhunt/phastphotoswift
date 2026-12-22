@@ -4,10 +4,11 @@ Does USB scanning work for a Mac app in the App Sandbox? This is one small app, 
 with `com.apple.security.app-sandbox` and `com.apple.security.device.usb`. Run both on the same Mac and scanner and
 compare.
 
-**Result: no, not with IOUSBHost.** On macOS 27.3.1 the FF-680W works over USB from the unsandboxed app, and macOS
-refuses the same program in the sandbox, even with the USB entitlement (23 Dec 2026, [results](#results)). ScanSnip saw
-the same with ScanSnap scanners on macOS 27.2, where IOUSBLib did work in the sandbox. `--iousblib` tries that here. It
-hasn't run on a scanner yet ([empty table](#iousblib-results)).
+**Result: not with IOUSBHost, but IOUSBLib works.** On macOS 27.3.1 the FF-680W works over USB from the unsandboxed app,
+and macOS refuses IOUSBHost to the same program in the sandbox, even with the USB entitlement (23 Dec 2026,
+[results](#results)). Through IOUSBLib the sandboxed app can open the scanner, send commands, cancel a Start read, release
+it and open it again ([results](#iousblib-results)). A scan hasn't been tried that way here. ScanSnip saw the same with
+ScanSnap scanners on macOS 27.2, scans included.
 
 ```bash
 ./build.sh
@@ -62,7 +63,7 @@ paper. Don't press Start while it runs.
 ```
 
 For a held interface, keep it with `unsandboxed --device --hold 60` and run `--iousblib` from each app meanwhile.
-IOUSBLib should name the cause itself: `0xe00002c5` for a held interface, `0xe00002e2` for a refusal.
+IOUSBLib names a held interface itself, with `0xe00002c5` (exclusive access).
 
 It does this, and prints one row for each step:
 
@@ -108,23 +109,28 @@ FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026:
 
 ### IOUSBLib results
 
-Not run yet.
+FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026, development signature:
 
 | Step | Unsandboxed | Sandboxed, with the USB entitlement |
 |---|---|---|
-| Enumerate | | |
-| IOUSBLib: open interface 0 | | |
-| No scan left running | | |
-| Command mode (FS X) | | |
-| INFO | | |
-| Status | | |
-| Leave command mode (FIN) | | |
-| Arm a Start read and cancel it | | |
-| Release | | |
-| Open again | | |
-| Open while the other app holds the interface | | |
+| Enumerate | ok | ok |
+| IOUSBLib: open interface 0 | ok, endpoints `0x01`, `0x82`, `0x83` | ok, endpoints `0x01`, `0x82`, `0x83` |
+| No scan left running | ok, none | ok, none |
+| Command mode (FS X) | ok | ok |
+| INFO | ok | ok |
+| Status | ok, feeder empty | ok, feeder empty |
+| Leave command mode (FIN) | ok | ok |
+| Arm a Start read and cancel it | ok, 8-byte read ended with "aborted" | ok, 8-byte read ended with "aborted" |
+| Release | ok | ok |
+| Open again | ok, command mode entered and left | ok, command mode entered and left |
+| Open while the other app holds the interface | refused, `0xe00002c5` | refused, `0xe00002c5` |
 
-If every step works in the sandbox, the package can get a macOS-only IOUSBLib adapter. Nothing in the package changes
-before that.
+- The whole run takes about 4 s. The unsandboxed app ran first.
+- The interface was held through IOUSBHost by the unsandboxed app. IOUSBHost gives `0xe00002c9` for a held interface and for
+  the sandbox's refusal, so only IOUSBLib tells an app that another program has the scanner.
+- After the hold ended, the sandboxed app opened the scanner again.
+
+The next step is a macOS-only IOUSBLib adapter in the package. Check these with it, because the probe doesn't: a scan, a
+real Start press, bulk transfers while the Start read waits, and unplugging the cable.
 
 The output has no serial number, addresses or images, so results can be added here as printed.
