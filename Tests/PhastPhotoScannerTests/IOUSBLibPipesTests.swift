@@ -161,7 +161,7 @@ private func isDisconnect(_ error: (any Error)?) -> Bool {
         #expect(IOUSBLibPipes.milliseconds(.zero) == 1)
         #expect(IOUSBLibPipes.milliseconds(.microseconds(10)) == 1)
         #expect(IOUSBLibPipes.milliseconds(.milliseconds(300)) == 300)
-        #expect(IOUSBLibPipes.milliseconds(.seconds(1 << 40)) == .max)
+        #expect(IOUSBLibPipes.milliseconds(.seconds(1_000_000_000_000)) == .max)
     }
 
     @Test func errorCodesAreMapped() {
@@ -314,7 +314,8 @@ private func isDisconnect(_ error: (any Error)?) -> Bool {
         let writes = interface.calls.compactMap { call -> Data? in
             if case .write(let data, _) = call { data } else { nil }
         }
-        #expect(writes == [Data("IMG x0000000".utf8), Data("head".utf8), Data("body".utf8)])
+        let expected: [String] = ["IMG x0000000", "head", "body"]
+        #expect(writes.map { String(decoding: $0, as: UTF8.self) } == expected)
         await transport.close()
         #expect(interface.calls.last == .close)
     }

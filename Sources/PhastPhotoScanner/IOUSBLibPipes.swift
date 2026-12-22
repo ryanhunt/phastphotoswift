@@ -160,8 +160,11 @@ final class IOUSBLibPipes: USBPipes, @unchecked Sendable {
 
     /// IOUSBLib takes 0 as "no timeout", so never less than 1.
     static func milliseconds(_ duration: Duration) -> UInt32 {
-        let (seconds, attoseconds) = duration.components
-        return UInt32(min(max(Double(seconds) * 1000 + Double(attoseconds) / 1e15, 1), Double(UInt32.max)))
+        let whole: Double = Double(duration.components.seconds) * 1000
+        let fraction: Double = Double(duration.components.attoseconds) / 1e15
+        let total: Double = whole + fraction
+        if total < 1 { return 1 }
+        return total >= Double(UInt32.max) ? .max : UInt32(total)
     }
 
     /// The library's error for an IOUSBLib code. IOUSBLib has its own code for a stall after an overrun
@@ -234,9 +237,10 @@ private final class ButtonWait: Sendable {
     func cancel() { state.withLock { $0.cancelled = true } }
 
     func end(_ result: Result<Data, Error>) {
-        let (continuation, cancelled) = state.withLock {
-            defer { $0.continuation = nil }
-            return ($0.continuation, $0.cancelled)
+        let (continuation, cancelled) = state.withLock { state in
+            let waiting = state.continuation
+            state.continuation = nil
+            return (waiting, state.cancelled)
         }
         guard let continuation else { return }
         if case .failure = result, cancelled { continuation.resume(throwing: CancellationError()) } else { continuation.resume(with: result) }
