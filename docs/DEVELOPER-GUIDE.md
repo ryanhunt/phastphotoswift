@@ -63,8 +63,8 @@ driver dependencies. The macOS test `WiFiDocumentTests` uses a simulated scanner
 - **Sandboxed Mac apps**. Enable `com.apple.security.network.client` for Wi-Fi and
   `com.apple.security.network.server` to accept Wi-Fi Start connections. For USB, enable `com.apple.security.device.usb`.
   macOS refuses IOUSBHost in the sandbox, so `USBTransport` uses IOUSBLib there; its `backend` property says which one it
-  chose. On an FF-680W the IOUSBLib route has opened, answered commands and released. **A scan and a Start press haven't
-  been tried on it yet** ([results](../Examples/SandboxProbe/README.md#usbtransport-results)).
+  chose. On an FF-680W the IOUSBLib route has done a duplex scan and received a Start press. **Unplugging and recovery from
+  an interrupted scan haven't been tried on it yet** ([results](../Examples/SandboxProbe/README.md#usbtransport-results)).
 - **USB on iPad**. Use an M-series iPad and embed the [driver extension](../Drivers/PhastPhotoUSBDriver/README.md).
   Add `com.apple.developer.driverkit.communicates-with-drivers` to the app. Enable the driver in
   Settings → General → Drivers. To distribute it, request the DriverKit USB Transport entitlement

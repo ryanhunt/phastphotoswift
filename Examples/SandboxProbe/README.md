@@ -10,9 +10,8 @@ and macOS refuses IOUSBHost to the same program in the sandbox, even with the US
 it and open it again ([results](#iousblib-results)). ScanSnip saw the same with ScanSnap scanners on macOS 27.2, scans
 included.
 
-`USBTransport` now uses IOUSBLib in a sandboxed app and IOUSBHost elsewhere. From the sandboxed app it opened the scanner,
-sent commands, also while a Start read waited, and released it ([results](#usbtransport-results)). **A scan and a real Start
-press haven't been tried that way.**
+`USBTransport` now uses IOUSBLib in a sandboxed app and IOUSBHost elsewhere. From the sandboxed app it scanned both sides of
+a stack, received a Start press, and answered commands while a Start read waited ([results](#usbtransport-results)).
 
 ```bash
 ./build.sh
@@ -151,10 +150,11 @@ FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026, developm
 | Status | ok, feeder empty | ok, feeder empty |
 | Release, then a fresh open | ok | ok |
 | INFO and status while a Start read waits | ok, the release ended the read | ok, the release ended the read |
-| Duplex scan, 300 dpi | not run | not run |
-| Start press | not run | not run |
+| Duplex scan, 300 dpi | not run here | ok, 4 sides, 1.5 MB |
+| Start press | not run here | ok, received |
 
-Still to check in the sandboxed app: a duplex scan, a real Start press, unplugging the cable during a scan and during a
-Start wait, opening while another app holds the scanner, and a device reset.
+Still to check in the sandboxed app: a scan begun by the Start press, a longer stack, 600 dpi, unplugging the cable during
+a scan and during a Start wait, opening while another app holds the scanner, recovery from an interrupted scan, and a device
+reset.
 
 The output has no serial number, addresses or images, so results can be added here as printed.
