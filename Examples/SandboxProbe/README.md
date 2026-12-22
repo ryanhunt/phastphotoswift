@@ -6,7 +6,8 @@ compare.
 
 **Result: no, not with IOUSBHost.** On macOS 27.3.1 the FF-680W works over USB from the unsandboxed app, and macOS
 refuses the same program in the sandbox, even with the USB entitlement (23 Dec 2026, [results](#results)). ScanSnip saw
-the same with ScanSnap scanners on macOS 27.2, where IOUSBLib did work in the sandbox. IOUSBLib isn't tried here yet.
+the same with ScanSnap scanners on macOS 27.2, where IOUSBLib did work in the sandbox. `--iousblib` tries that here. It
+hasn't run on a scanner yet ([empty table](#iousblib-results)).
 
 ```bash
 ./build.sh
@@ -50,7 +51,43 @@ failure there as "in use by another app". The code doesn't tell a sandbox refusa
 - **Sandbox:** "IOServiceOpen failed", also while another app holds the interface.
 - **Held by another app:** "Exclusive open of usb object failed".
 
+### IOUSBLib
+
+`--iousblib` is a mode of its own: it takes no other option and doesn't use IOUSBHost to talk to the scanner. It feeds no
+paper. Don't press Start while it runs.
+
+```bash
+.build/probe/unsandboxed.app/Contents/MacOS/SandboxProbe --iousblib
+.build/probe/sandboxed.app/Contents/MacOS/SandboxProbe --iousblib
+```
+
+For a held interface, keep it with `unsandboxed --device --hold 60` and run `--iousblib` from each app meanwhile.
+IOUSBLib should name the cause itself: `0xe00002c5` for a held interface, `0xe00002e2` for a refusal.
+
+It does this, and prints one row for each step:
+
+1. Open interface 0 with `IOCreatePlugInInterfaceForService` and `USBInterfaceOpen`.
+2. Ask with `IMG ` whether another session left a scan running. If so, let the page finish, then send `CAN ` and `FIN `. If
+   that fails, send nothing more.
+3. `FS X`, `INFO`, `STAT`, `FIN `. Every transfer has a timeout of at most 5 s.
+4. Queue an asynchronous read of one packet on the Start endpoint, leave it for 2 s, cancel it with `AbortPipe` and wait
+   for its callback, which must say "aborted".
+5. Close the interface, open it again, enter and leave command mode, and close it.
+
+What it doesn't show:
+
+- A command with a parameter block. The header and the block are written as separate transfers, but `INFO` and `STAT` have
+  no block, so only the tests cover that.
+- A real Start press, bulk transfers while the Start read waits, a scan, or unplugging the cable.
+
+The C layer in `Sources/CIOUSBLib` is adapted from
+[scansnipswift](https://github.com/ryanhunt/scansnipswift/tree/main/Sources/CScanSnipIOUSBLib). That one has no interrupt
+read, and it clears stalled endpoints when it opens. This one doesn't, because an FF-680W that is mid-scan may take
+nothing but scan commands.
+
 ## Results
+
+### IOUSBHost results
 
 FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026:
 
@@ -69,7 +106,25 @@ FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026:
 - No other process held the interface before the sandboxed runs, and the unsandboxed app worked straight after them.
 - The scan and Start steps weren't run: the sandboxed app can't open the scanner, so there is nothing to compare.
 
-The output has no serial number, addresses or images, so more results can be added here as printed.
+### IOUSBLib results
 
-The next step is to prove IOUSBLib (open, bulk transfers, cancelling an interrupt read) in this probe before anything
-changes in the package.
+Not run yet.
+
+| Step | Unsandboxed | Sandboxed, with the USB entitlement |
+|---|---|---|
+| Enumerate | | |
+| IOUSBLib: open interface 0 | | |
+| No scan left running | | |
+| Command mode (FS X) | | |
+| INFO | | |
+| Status | | |
+| Leave command mode (FIN) | | |
+| Arm a Start read and cancel it | | |
+| Release | | |
+| Open again | | |
+| Open while the other app holds the interface | | |
+
+If every step works in the sandbox, the package can get a macOS-only IOUSBLib adapter. Nothing in the package changes
+before that.
+
+The output has no serial number, addresses or images, so results can be added here as printed.

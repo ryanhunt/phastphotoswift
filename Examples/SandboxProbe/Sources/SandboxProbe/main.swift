@@ -1,5 +1,5 @@
 // Which USB operations work for the same app with and without App Sandbox? See README.md.
-// Without --device it doesn't touch USB at all.
+// Without --device or --iousblib it doesn't touch USB at all.
 
 import Foundation
 import IOKit
@@ -17,15 +17,22 @@ let usage = """
                                        is saved); --start waits a minute for the Start button
     SandboxProbe --device --hold SECONDS
                                        claim the USB interface and keep it, sending nothing, while the other variant runs
+    SandboxProbe --iousblib            the same scanner through IOUSBLib: open, INFO, status, a cancelled Start read,
+                                       release and a fresh open. Feeds no paper
     """
 
 /// An error without anything that identifies the scanner: the domain and code of a system error, a package error's text.
 func clean(_ error: any Error, hiding serial: String? = nil) -> String {
     let text = switch error {
     case is CancellationError: "cancelled"
+    case let error as ProbeError: error.description
     case let error as ScannerError: error.errorDescription ?? "scanner error"
     default: "\((error as NSError).domain) 0x\(String(UInt32(truncatingIfNeeded: (error as NSError).code), radix: 16))"
     }
+    return hide(serial, in: text)
+}
+
+func hide(_ serial: String?, in text: String) -> String {
     guard let serial, !serial.isEmpty else { return text }
     return text.replacingOccurrences(of: serial, with: "<serial>")
 }
@@ -42,7 +49,7 @@ actor Report {
     @discardableResult
     func step(_ name: String, hiding serial: String? = nil, _ body: @Sendable () async throws -> String) async -> Bool {
         do {
-            print("| \(name) | ok: \(try await body()) |")
+            print("| \(name) | ok: \(hide(serial, in: try await body())) |")
             return true
         } catch {
             failed = true
@@ -72,14 +79,18 @@ func interfaces() -> [io_service_t] {
     return found
 }
 
-/// IOUSBHost itself, for the system's own error code: ``USBTransport`` reports a refusal as "in use by another app".
-func rawIOUSBHost(_ report: Report) async {
+func enumerate(_ report: Report) async -> Bool {
     await report.step("Enumerate") {
         let services = interfaces()
         services.forEach { IOObjectRelease($0) }
         guard !services.isEmpty else { throw ScannerError.connectionFailed(USBTransport.notPluggedInMessage) }
         return "\(services.count) scanner interface\(services.count == 1 ? "" : "s")"
     }
+}
+
+/// IOUSBHost itself, for the system's own error code: ``USBTransport`` reports a refusal as "in use by another app".
+func rawIOUSBHost(_ report: Report) async {
+    _ = await enumerate(report)
     await report.step("IOUSBHost: claim and release the interface") {
         let services = interfaces()
         defer { services.forEach { IOObjectRelease($0) } }
@@ -168,6 +179,8 @@ func run(_ mode: Mode) async -> Int32 {
             await transport.close()
             return "held and released"
         }
+    case .iousblib:
+        await runIOUSBLib(report)
     case .device(let scan, let start):
         await rawIOUSBHost(report)
         await runSession(report, scan: scan) { USBTransport() }
