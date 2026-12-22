@@ -91,5 +91,6 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
 - `ScanProvenance` has the same fields, tags and PDF keys as scansnipswift's (`Sources/ScanSnipMetadata`): change
   both, or say in the doc comment where they differ. Here `marksScanAsOriginal` is off by default and the summary
   is not written to `dc:description` (a print's description is what is written on its back).
-- CI's three jobs are required checks on `main`, so the workflow must not use `paths-ignore`: a docs-only pull
-  request would wait for checks that never start.
+- CI runs only when started by hand (`gh workflow run ci.yml --ref <branch>`) and isn't required for merging, so run the
+  tests locally before a merge: `swift test`, plus the iOS and driver builds in `ci.yml` when a change touches them. Start
+  CI on the final commit before a release: its Swift can be older than yours and reject code that compiles locally.
