@@ -389,7 +389,7 @@ The cause is not known. This package must never send `fwup`.
 The FF-640 is a separate untested entry. [VueScan 9.5.90](https://www.hamrick.com/newsletter/Newsletter-8.html)
 lists it among ESC/I-2 scanners. [OEM Drivers](https://oemdrivers.com/image-scanner-epson-fastfoto-ff-640)
 reports USB `04B8:015F`. Confirm the descriptors, expected `#PRD` of `FF-640` and control replies on hardware.
-**Only the FF-680W has been tried.**
+**Only the FF-680W has scanned.** An ET-2710 has answered the [read-only queries](#et-2710-queries).
 
 - **Discovery is the same.** epsonds browses Bonjour `_scanner._tcp`, keeps instances named "EPSON…", and looks the
   TXT `mdl` up in its model list. Its network code uses the same "IS" packets on TCP 1865.
@@ -407,6 +407,19 @@ reports USB `04B8:015F`. Confirm the descriptors, expected `#PRD` of `FF-640` an
 - **Untested models.** Before `PARA`, check both `RSM` and `RSS` against `CAPA` lists or ranges, require JPEG
   and the selected colour and feeder flags, and send `PEDT` only when advertised. Omit absent `GMM` and
   `JPG` controls at their default settings. This uses control `CAPA`, separate from maintenance mode.
+
+### ET-2710 queries
+
+On 23 Dec 2026 `phastphoto info`, `capa` and `status` (macOS 27.3.1) worked on an ET-2710, a flatbed
+multifunction printer. It was on Wi-Fi, reached by IPv4 address from another subnet, without Bonjour.
+No scan was tried. The model remains untested.
+
+- **`INFO`:** `#PRD` is `PID 1143` (shared with the L3150), `#VER` `FB  1.08`, `#IMX` 65535 × 65535 and
+  `#DSZ` 1536. `#FB ` has `ALGN` `LEFT`, `AREA` 850 × 1170 and `RESO` 1200. There is no `#ADF`.
+- **`CAPA`:** `#FB ` lists `RSMS` 75, 150, 300, 600 and 1200. `#RSM` lists the same values, and `#RSS`
+  adds 400 and 2400. `#COL` `C024`, `M001`, `M008`; `#FMT` `RAW `, `JPG `; `#JPG` 1–100; `#THR` 0–255;
+  `#GMM` `UG10`, `UG18`; `#GMT` `RED `, `GRN `, `BLU `, `MONO`; `#CMX` `UNIT`, `UM08`.
+- **`STAT`:** ready.
 
 ## USB and Wi-Fi maintenance reads
 
