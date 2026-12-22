@@ -1,6 +1,6 @@
 # phastphotoswift
 
-**Version 0.5.11** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
+**Version 0.5.12** · [Developer guide](docs/DEVELOPER-GUIDE.md) · [MIT licence](LICENSE)
 
 Use this Swift package to scan photos and documents with an Epson FastFoto FF-680W.
 Your app controls the scanner and provides the user interface.
