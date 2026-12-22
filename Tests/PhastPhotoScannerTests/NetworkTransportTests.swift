@@ -207,12 +207,12 @@ final class ISTestServer: Sendable {
     @Test(arguments: LockAnswer.allCases, [false, true])
     func onlyARefusedLockMeansBusy(answer: LockAnswer, busyHello: Bool) async throws {
         let (gate, release) = AsyncStream<Void>.makeStream()
-        let answered = OSAllocatedUnfairLock(initialState: false)
+        let locks = OSAllocatedUnfairLock(initialState: 0)
         let server = try ISTestServer(
             scanner: SimulatedScanner(),
             hello: busyHello ? Data([1, 4, 0x81, 0, 1, 1, 1, 4, 192, 0, 2, 7]) : Data([1, 4, 0, 0, 0]),
             lockReply: {
-                if answered.withLock({ defer { $0 = true }; return $0 }) {
+                if locks.withLock({ count in count += 1; return count > 1 }) {
                     return ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge]))
                 }
                 if answer == .none { for await _ in gate { break } }
