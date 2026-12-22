@@ -7,8 +7,11 @@ compare.
 **Result: not with IOUSBHost, but IOUSBLib works.** On macOS 27.3.1 the FF-680W works over USB from the unsandboxed app,
 and macOS refuses IOUSBHost to the same program in the sandbox, even with the USB entitlement (23 Dec 2026,
 [results](#results)). Through IOUSBLib the sandboxed app can open the scanner, send commands, cancel a Start read, release
-it and open it again ([results](#iousblib-results)). A scan hasn't been tried that way here. ScanSnip saw the same with
-ScanSnap scanners on macOS 27.2, scans included.
+it and open it again ([results](#iousblib-results)). ScanSnip saw the same with ScanSnap scanners on macOS 27.2, scans
+included.
+
+`USBTransport` now uses IOUSBLib in a sandboxed app and IOUSBHost elsewhere. **That adapter hasn't met a scanner yet**: the
+results below come from this probe's own IOUSBLib code. `sandboxed --device --scan --start` is the check.
 
 ```bash
 ./build.sh
@@ -41,9 +44,13 @@ For a held interface, keep it with one app and run the other with `--device` mea
 .build/probe/unsandboxed.app/Contents/MacOS/SandboxProbe --device --hold 60
 ```
 
-"IOUSBHost: claim and release the interface" gives the framework's own error code, because `USBTransport` reports every
-failure there as "in use by another app". The code doesn't tell a sandbox refusal from a held interface: both are
-`IOUSBHostErrorDomain 0xe00002c9`. The system log does (in zsh `log` alone is a builtin, so use the full path):
+Each app first prints which API `USBTransport` uses in it. `--device` also asks for `INFO` and status while a Start read
+waits, then releases the scanner with the read pending. That needs no paper and no press.
+
+"IOUSBHost: claim and release the interface" uses the framework directly and gives its own error code, because
+`USBTransport` reports every IOUSBHost failure as "in use by another app". The sandboxed app expects the refusal there.
+The code doesn't tell a sandbox refusal from a held interface: both are `IOUSBHostErrorDomain 0xe00002c9`. The system log
+does (in zsh `log` alone is a builtin, so use the full path):
 
 ```bash
 /usr/bin/log show --last 5m --predicate 'process == "SandboxProbe" AND eventMessage CONTAINS "with reason"'
@@ -130,7 +137,7 @@ FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026, developm
   the sandbox's refusal, so only IOUSBLib tells an app that another program has the scanner.
 - After the hold ended, the sandboxed app opened the scanner again.
 
-The next step is a macOS-only IOUSBLib adapter in the package. Check these with it, because the probe doesn't: a scan, a
-real Start press, bulk transfers while the Start read waits, and unplugging the cable.
+Still to check with the package's adapter, in the sandboxed app: everything above, a duplex scan, a real Start press,
+commands while the Start read waits, unplugging the cable during a scan and during a Start wait, and a device reset.
 
 The output has no serial number, addresses or images, so results can be added here as printed.

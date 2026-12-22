@@ -21,7 +21,7 @@ for api in Documents.scan Documents.scanOnStart WiFiScanButton.withStart Scanner
     grep -Fq "$api" "$out/symbols" || { echo "Missing $api"; exit 1; }
 done
 # Check the build graph and compilation as well, so dead stripping cannot hide a USB dependency.
-if grep -E 'PhastPhotoScanner|CPhastPhotoDriverKit|USBTransport|DriverKitPipes|TransportChoice\.swift|IOUSBHost|IOKit\.framework|-framework IOKit' \
+if grep -E 'PhastPhotoScanner|CPhastPhotoDriverKit|USBTransport|DriverKitPipes|IOUSBLib|TransportChoice\.swift|IOUSBHost|IOKit\.framework|-framework IOKit' \
     "$out/build.log" "$out/libraries" "$out/symbols"; then
     echo "Unexpected full scanner or USB dependency"
     exit 1

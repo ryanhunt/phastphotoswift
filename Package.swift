@@ -27,9 +27,13 @@ let package = Package(
         .target(name: "PhastPhotoProtocol"),
         // C client for the iPadOS USB driver extension (Drivers/PhastPhotoUSBDriver); IOKit has no Swift module on iOS.
         .target(name: "CPhastPhotoDriverKit", linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
+        // macOS only: IOKit's IOUSBLib plug-in, the USB route the App Sandbox allows. COM-style C, so a thin C layer calls it.
+        .target(name: "CPhastPhotoIOUSBLib",
+                linkerSettings: [.linkedFramework("IOKit", .when(platforms: [.macOS])), .linkedFramework("CoreFoundation")]),
         .target(name: "PhastPhotoWiFi", dependencies: ["PhastPhotoProtocol"]),
         .target(name: "PhastPhotoScanner",
-                dependencies: ["PhastPhotoWiFi", "PhastPhotoProtocol", "CPhastPhotoDriverKit"],
+                dependencies: ["PhastPhotoWiFi", "PhastPhotoProtocol", "CPhastPhotoDriverKit",
+                               .target(name: "CPhastPhotoIOUSBLib", condition: .when(platforms: [.macOS]))],
                 resources: [
                     .copy("Resources/epson-ff680w-off.png"), .copy("Resources/epson-ff680w-ready.png"),
                     .copy("Resources/epson-ff640-off.png"), .copy("Resources/epson-ff640-ready.png"),
@@ -57,7 +61,7 @@ let package = Package(
 // Reuse the portable session and scan loop without Apple's transport frameworks.
 if let scanner = package.targets.first(where: { $0.name == "PhastPhotoScanner" }) {
     scanner.dependencies = ["PhastPhotoWiFi", "PhastPhotoProtocol"]
-    scanner.exclude = ["DriverKitPipes.swift", "TransportChoice.swift", "USBTransport.swift"]
+    scanner.exclude = ["DriverKitPipes.swift", "IOUSBLibPipes.swift", "TransportChoice.swift", "USBTransport.swift"]
 }
 if let wifi = package.targets.first(where: { $0.name == "PhastPhotoWiFi" }) {
     wifi.exclude = ["NetworkTransport.swift", "WiFiScanButton.swift", "WiFiStartRegistration.swift",

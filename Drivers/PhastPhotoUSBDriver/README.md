@@ -14,7 +14,7 @@ the app ships this driver, the user turns it on in Settings, and `USBTransport` 
 - **iPads with an M-series chip** (iPad Pro M1 and later, iPad Air M1 and later), iPadOS 16 or later.
 - **Not iPhone**, including USB-C iPhones: Apple doesn't support DriverKit on iPhone. Use Wi-Fi.
 - **Not iPads with an A-series chip** (for example iPad Air 3rd generation): DriverKit needs an M-series chip.
-- macOS doesn't need it: `USBTransport` uses IOUSBHost there.
+- macOS doesn't need it: `USBTransport` uses IOUSBHost there, or IOUSBLib in the App Sandbox.
 
 ## What it does
 

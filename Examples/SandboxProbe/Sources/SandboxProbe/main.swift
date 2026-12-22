@@ -88,16 +88,21 @@ func enumerate(_ report: Report) async -> Bool {
     }
 }
 
-/// IOUSBHost itself, for the system's own error code: ``USBTransport`` reports a refusal as "in use by another app".
+/// IOUSBHost itself, for the system's own error code: ``USBTransport`` reports a refusal as "in use by another app". In the
+/// sandbox a refusal is the expected answer, and the reason ``USBTransport`` uses IOUSBLib there.
 func rawIOUSBHost(_ report: Report) async {
     _ = await enumerate(report)
     await report.step("IOUSBHost: claim and release the interface") {
         let services = interfaces()
         defer { services.forEach { IOObjectRelease($0) } }
         guard let service = services.first else { throw ScannerError.connectionFailed(USBTransport.notPluggedInMessage) }
-        let interface = try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
-        interface.destroy()
-        return "claimed"
+        do {
+            let interface = try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
+            interface.destroy()
+            return "claimed"
+        } catch where USBTransport.Backend.automatic == .ioUSBLib {
+            return "refused, as expected here: \(clean(error))"
+        }
     }
 }
 
@@ -124,6 +129,34 @@ func runSession(_ report: Report, scan: Bool, makeTransport: @escaping @Sendable
         try await next.open()
         await next.close()
         return "opened and released"
+    }
+}
+
+/// Commands beside a waiting Start read, then a release with the read still pending. No paper and no press.
+func runBesideStart(_ report: Report) async {
+    await report.step("INFO and status while a Start read waits") {
+        let transport = USBTransport()
+        try await transport.open()
+        let ended = Counter()
+        let listener = Task {
+            defer { Task { await ended.add(1) } }
+            try await transport.waitForStart()
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        let session = ScannerSession(transport: transport, requiredModel: .exactly(ScannerModel.ff680w.name))
+        do {
+            try await session.open()
+            _ = try await session.info()
+            _ = try await session.status()
+            guard await ended.total == 0 else { throw ProbeError.interrupt("the Start read ended by itself") }
+        } catch {
+            listener.cancel()
+            await session.close()
+            throw error
+        }
+        await session.close()
+        _ = await listener.result
+        return "answered, and the release ended the read"
     }
 }
 
@@ -161,6 +194,7 @@ func run(_ mode: Mode) async -> Int32 {
     let system = ProcessInfo.processInfo.operatingSystemVersionString
     print("\(sandboxed ? "sandboxed" : "not sandboxed"), device.usb entitlement: \(entitlement("com.apple.security.device.usb") ? "yes" : "no"), "
         + "in a container: \(ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil ? "no" : "yes"), macOS \(system)")
+    print("USBTransport uses \(USBTransport.Backend.automatic.rawValue) here")
     let report = Report()
     switch mode {
     case .explain:
@@ -184,6 +218,7 @@ func run(_ mode: Mode) async -> Int32 {
     case .device(let scan, let start):
         await rawIOUSBHost(report)
         await runSession(report, scan: scan) { USBTransport() }
+        if !Task.isCancelled { await runBesideStart(report) }
         if start, !Task.isCancelled { await waitForStart(report) }
     }
     return await report.failed ? 1 : 0
