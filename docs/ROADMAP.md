@@ -24,7 +24,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Area | Packets | Status |
 |---|---|---|
 | Protocol, Wi-Fi client, CLI (first port) | — | Done |
-| Session safety | 0.1–0.6 | Done: serialised exchanges, `sessionBusy`, graceful stop, FF-680W-only discovery with model check, settings limits and `photoDefaults`, `SideMode`, CLI flags, `RawSpool` |
+| Session safety | 0.1–0.6 | Done: serialised exchanges, `sessionBusy`, overlapping `open()`/`close()` share one attempt (simulated and loopback only), graceful stop, FF-680W-only discovery with model check, settings limits and `photoDefaults`, `SideMode`, CLI flags, `RawSpool` |
 | Hardware check, raw corpus | 1.1, 1.2 | Started: scans and paper end work; most of the checklist and the corpus open **[HW]** |
 | Crop and ink | 2.1–2.5 | Done (`RGBImage`, `PhotoBox`, `PhotoQuad`, `AutoCrop`, `InkFraction`) |
 | Crop on real scans | 2.6 | Open **[HW]** |

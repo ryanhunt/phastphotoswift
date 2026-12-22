@@ -20,7 +20,12 @@ public actor NetworkTransport: ScannerTransport {
     /// The hello from the last ``open()``. While another client holds the scanner it names that client.
     public private(set) var hello: ScannerHello?
 
+    /// The connection that holds the scanner's lock.
     private var connection: NWConnection?
+    /// The one attempt at taking the lock, while it runs. Its connection isn't open to anyone yet.
+    private var pendingClaim: Claim?
+    /// Calls to ``close()`` waiting for that attempt to end.
+    private var claimWaiters: [CheckedContinuation<Void, Never>] = []
     private let queue = DispatchQueue(label: "PhastPhotoScanner.NetworkTransport")
 
     /// - Parameter endpoint: a Bonjour service from ``ScannerDiscovery`` or a host and port.
@@ -40,7 +45,13 @@ public actor NetworkTransport: ScannerTransport {
         self.init(endpoint: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!), timeout: timeout)
     }
 
+    /// Connect and lock the scanner; does nothing if that is done already. While another call is still at it this
+    /// throws ``ScannerError/sessionBusy``: ``ScannerSession`` is what shares one attempt between callers.
+    ///
+    /// Cancelling the task, or ``close()``, ends the attempt with a `CancellationError`. Once the lock is on its way
+    /// the scanner's answer is awaited first, so that the scanner can be unlocked again.
     public func open() async throws {
+        guard pendingClaim == nil else { throw ScannerError.sessionBusy }
         guard connection == nil else { return }
         try await claim(.lock())
     }
@@ -52,9 +63,9 @@ public actor NetworkTransport: ScannerTransport {
         return try await greeting(on: conn).availability
     }
 
-    private func greeting(on conn: NWConnection) async throws -> ScannerHello {
+    private func greeting(on conn: NWConnection, claim: Claim? = nil) async throws -> ScannerHello {
         try await guarded(conn) {
-            try await Self.start(conn, queue: queue)
+            try await Self.start(conn, queue: queue, claim: claim)
             let first = try await Self.receivePacket(conn, maximumLength: 1024)
             guard first.type == .hello else { throw ScannerError.unexpectedPacket(type: first.type.rawValue) }
             return ScannerHello(payload: first.payload)
@@ -63,21 +74,38 @@ public actor NetworkTransport: ScannerTransport {
 
     private func claim(_ lock: ISPacket) async throws {
         let conn = NWConnection(to: endpoint, using: Self.parameters(for: endpoint, timeout: timeout))
-        connection = conn
+        let claim = Claim(conn)
+        pendingClaim = claim
+        defer {
+            pendingClaim = nil
+            let waiting = claimWaiters
+            claimWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
         do {
-            let hello = try await greeting(on: conn)
-            self.hello = hello
-            // a busy scanner resets the connection instead of answering
-            let reply = try? await guarded(conn) {
-                try await Self.send(lock, on: conn)
-                return try await Self.receivePacket(conn, maximumLength: 1)
+            try await withTaskCancellationHandler {
+                let hello = try await greeting(on: conn, claim: claim)
+                self.hello = hello
+                try claim.willLock()
+                // a busy scanner resets the connection instead of answering
+                let reply = try? await guarded(conn) {
+                    try await Self.send(lock, on: conn)
+                    return try await Self.receivePacket(conn, maximumLength: 1)
+                }
+                guard reply == ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge])) else {
+                    throw ScannerError.busy(holder: hello.holderAddress)
+                }
+            } onCancel: {
+                claim.giveUp()
             }
-            guard reply == ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge])) else {
-                throw ScannerError.busy(holder: hello.holderAddress)
+            connection = conn
+            if claim.isGivenUp {
+                try? await release()
+                throw CancellationError()
             }
         } catch {
             conn.cancel()
-            connection = nil
+            if claim.isGivenUp { throw CancellationError() }
             // A network error during the hello (a reset, a closed socket) means the scanner couldn't be reached:
             // report it like a failed connect rather than as a raw NWError.
             if error is ScannerError || error is CancellationError { throw error }
@@ -93,7 +121,7 @@ public actor NetworkTransport: ScannerTransport {
     /// Each NetScan request owns a fresh short lock. Finish the current frame even on
     /// cancellation so we can still unlock, but never report success after cancellation.
     func perform(_ step: FF680WJobControl) async throws {
-        guard connection == nil else { throw ScannerError.sessionBusy }
+        guard pendingClaim == nil, connection == nil else { throw ScannerError.sessionBusy }
         try Task.checkCancellation()
         try await claim(FF680WJobControl.lock)
         do {
@@ -123,9 +151,18 @@ public actor NetworkTransport: ScannerTransport {
         }
     }
 
+    /// Unlock the scanner and disconnect. An ``open()`` still under way is given up, and this returns once it has ended.
     public func close() async {
-        try? await release()
+        if let pendingClaim {
+            pendingClaim.giveUp()
+            await withCheckedContinuation { claimWaiters.append($0) }
+        } else {
+            try? await release()
+        }
     }
+
+    // For tests: whether an attempt was given up and hasn't ended yet.
+    var isAbandoningClaim: Bool { pendingClaim?.isGivenUp ?? false }
 
     private func release() async throws {
         guard let conn = connection else { throw ScannerError.notConnected }
@@ -176,7 +213,7 @@ public actor NetworkTransport: ScannerTransport {
         return parameters
     }
 
-    static func start(_ conn: NWConnection, queue: DispatchQueue) async throws {
+    static func start(_ conn: NWConnection, queue: DispatchQueue, claim: Claim? = nil) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let once = OnceFlag()
             conn.stateUpdateHandler = { state in
@@ -191,7 +228,8 @@ public actor NetworkTransport: ScannerTransport {
                     break
                 }
             }
-            conn.start(queue: queue)
+            guard let claim else { return conn.start(queue: queue) }
+            if !claim.start(on: queue), once.claim() { continuation.resume(throwing: CancellationError()) }
         }
     }
 
@@ -233,6 +271,49 @@ public actor NetworkTransport: ScannerTransport {
             data.append(chunk)
         }
         return data
+    }
+}
+
+/// An attempt at locking the scanner, which can be given up from any thread. Until the lock is sent, that cuts the
+/// connection. Afterwards it only leaves a mark: the attempt has to hear the answer to be able to unlock.
+final class Claim: Sendable {
+    private struct State {
+        var hasStarted = false
+        var isLocking = false
+        var isGivenUp = false
+    }
+
+    private let connection: NWConnection
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(_ connection: NWConnection) { self.connection = connection }
+
+    var isGivenUp: Bool { state.withLock { $0.isGivenUp } }
+
+    /// Start connecting; false if the claim has been given up. An `NWConnection` that is cancelled before it starts
+    /// never tells its state handler, so whoever waited for that would wait for ever.
+    func start(on queue: DispatchQueue) -> Bool {
+        state.withLock {
+            guard !$0.isGivenUp else { return false }
+            $0.hasStarted = true
+            connection.start(queue: queue)
+            return true
+        }
+    }
+
+    /// The last point at which giving up leaves nothing to undo.
+    func willLock() throws {
+        try state.withLock {
+            guard !$0.isGivenUp else { throw CancellationError() }
+            $0.isLocking = true
+        }
+    }
+
+    func giveUp() {
+        state.withLock {
+            $0.isGivenUp = true
+            if $0.hasStarted, !$0.isLocking { connection.cancel() }
+        }
     }
 }
 

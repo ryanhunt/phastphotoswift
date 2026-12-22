@@ -21,8 +21,8 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     case noData(Duration)
     /// A body read returned no bytes before the body was complete.
     case emptyReply
-    /// A scan is running (or another exchange holds the wire): the session handles one exchange at a time,
-    /// and a scan owns it until it ends.
+    /// The session is still opening, or a scan is running: whichever it is owns the session until it ends. From a
+    /// transport: another call is still claiming the scanner.
     case sessionBusy
     /// The device answered `INFO` with a model the session doesn't accept (or none): by default, one not in
     /// `ScannerModel.all`.
@@ -49,7 +49,7 @@ public enum ScannerError: Error, Sendable, LocalizedError {
         case .scanFailed(let fields): "Scan error: \(fields)."
         case .noData(let duration): "No data from the scanner for \(duration)."
         case .emptyReply: "The scanner sent an empty reply."
-        case .sessionBusy: "A scan is running on this session; wait for it to finish (or stop it) first."
+        case .sessionBusy: "The scanner session is still opening or scanning; wait for it to finish (or stop the scan) first."
         case .unsupportedModel(let model):
             "This is \(model.map { "a \($0)" } ?? "an unknown scanner"), which this app doesn't accept. This package drives "
                 + "Epson's ESC/I-2 scanners and has been tested with the FastFoto FF-680W only."

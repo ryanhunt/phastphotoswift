@@ -17,11 +17,17 @@ final class ISTestServer: Sendable {
     private let received = OSAllocatedUnfairLock<[ISPacket]>(initialState: [])
     private let jobReply: (@Sendable (ISPacket) async -> ISPacket)?
     private let unlockReply: ISPacket
+    private let lockReply: (@Sendable () async -> ISPacket?)?
+    private let sendsHello: Bool
+    private let connections = OSAllocatedUnfairLock(initialState: 0)
 
     init(scanner: SimulatedScanner, hello: Data = Data([0x01, 0x04, 0x00, 0x00, 0x00]), refusesLock: Bool = false,
-         unlockReply: ISPacket = ISPacket(type: ISPacketType.unlock.reply),
-         jobReply: (@Sendable (ISPacket) async -> ISPacket)? = nil) throws {
+         unlockReply: ISPacket = ISPacket(type: ISPacketType.unlock.reply), sendsHello: Bool = true,
+         jobReply: (@Sendable (ISPacket) async -> ISPacket)? = nil,
+         lockReply: (@Sendable () async -> ISPacket?)? = nil) throws {
         self.jobReply = jobReply
+        self.lockReply = lockReply
+        self.sendsHello = sendsHello
         self.unlockReply = unlockReply
         self.scanner = scanner
         self.hello = hello
@@ -32,13 +38,15 @@ final class ISTestServer: Sendable {
     /// Packet types received from clients, in order.
     var packets: [ISPacket] { received.withLock { $0 } }
     var packetTypes: [ISPacketType] { packets.map(\.type) }
+    var connectionCount: Int { connections.withLock { $0 } }
 
     func start() async throws -> UInt16 {
         listener.newConnectionHandler = { [self, hello] conn in
+            connections.withLock { $0 += 1 }
             conn.start(queue: queue)
             // The hello goes out from the listener's queue, as a scanner sends it at once: a Task would wait for
             // a free cooperative thread, which on a busy CI runner took longer than the probe's 300 ms read window.
-            conn.send(content: ISPacket(type: .hello, payload: hello).encoded, completion: .idempotent)
+            if sendsHello { conn.send(content: ISPacket(type: .hello, payload: hello).encoded, completion: .idempotent) }
             Task { await self.serve(conn) }
         }
         return try await withCheckedThrowingContinuation { continuation in
@@ -76,6 +84,11 @@ final class ISTestServer: Sendable {
                 switch packet.type {
                 case .lock:
                     if refusesLock { return }
+                    if let lockReply {
+                        guard let reply = await lockReply() else { return }
+                        try await NetworkTransport.send(reply, on: conn)
+                        continue
+                    }
                     try await NetworkTransport.send(ISPacket(type: ISPacketType.lock.reply, payload: Data([0x06])), on: conn)
                 case .unlock:
                     await scanner.markClosed()

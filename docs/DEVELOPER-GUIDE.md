@@ -193,7 +193,12 @@ Things worth knowing (details in [PROTOCOL.md](PROTOCOL.md)):
   (~5.8 MB per 600 dpi side), so prefer `spooledPages(_:to:)`.
 - **One thing at a time.** A session runs one exchange at a time: queries during a scan throw `sessionBusy`.
   `stopAfterCurrentPrint()` stops cleanly after the print that is feeding; `close()` cancels a running scan
-  (`CAN `) before `FIN `.
+  (`CAN `) before `FIN `. Don't await `close()` inside a scan's page handler: each would wait for the other.
+- **Opening and closing can overlap.** `open()` calls made at the same time share one attempt and its result.
+  Cancelling one leaves the others waiting; when all are cancelled, or `close()` is called, the scanner is released
+  and they throw `CancellationError`. `isOpen` turns true only when the scanner has passed its checks and false as
+  soon as a close begins. Queries throw `sessionBusy` before that and `notConnected` after it. A session can be
+  opened again; an `open()` during a close waits for it to finish.
 - **Stay in the foreground on iOS.** A scan that stops polling mid-page jams the scanner, and an unreleased
   session keeps it locked: keep the app active while scanning.
 - **One session per stack.** `withSession` always sends `FIN` and unlocks. A Wi-Fi session that is never
