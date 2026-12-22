@@ -42,7 +42,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Maintenance reports | PLAN 11.5 | Read-only USB and Wi-Fi reports verified on an FF-680W from a Mac. Lifetime and roller counts matched SNMP. Both transports returned the near-end warning threshold. |
 | Maintenance changes | PLAN 11.6 | Both package timer setters verified and original settings restored over USB and Wi-Fi. Roller reset tested only in simulation. |
 | USB on macOS | 7.2 | Works on a Mac (macOS 27, 29 Nov 2026): `INFO`, `STATUS` and `CAPA` over USB with CLI `--usb`, after adding `bConfigurationValue` to the interface match; single-sided and duplex scans, 600 dpi, a 27-sheet stack, Ctrl-C, recovery after a session killed mid-page, and unplugging mid-scan |
-| USB in the Mac App Sandbox | — | Unknown. A probe that compares the same app with and without the sandbox is ready in [Examples/SandboxProbe](../Examples/SandboxProbe); not run yet **[HW]** |
+| USB in the Mac App Sandbox | — | Doesn't work: macOS 27.3.1 refuses IOUSBHost in the sandbox, even with the USB entitlement (FF-680W, 23 Dec 2026, [Examples/SandboxProbe](../Examples/SandboxProbe/README.md#results)). Next: try IOUSBLib in that probe **[HW]** |
 | USB on iPadOS | 7.5 | Works on an iPad Pro M1 (iPadOS 27.2.1): `INFO`, `STATUS`, single-sided and duplex scans over USB, also from the harness app (Wi-Fi and USB in one build); recovery after the app is killed mid-scan; 600 dpi duplex (6 MB/s); unplugging mid-scan (fails at once, no jam, next scan fine); transfer timeouts honoured; a USB reset not yet tried **[HW]** |
 | Physical Start button | PLAN 13.1 | One Start press scanned a duplex stack over [USB](DEVELOPER-GUIDE.md#the-scan-button-over-usb) and [Wi-Fi](DEVELOPER-GUIDE.md#the-scan-button-over-wi-fi) in separate FF-680W hardware tests. One Start also scanned two duplex sheets on an M1 iPad Pro via USB. An iPhone 15 Pro Max received two Wi-Fi Start jobs using [unicast only](PROTOCOL.md#foreground-wi-fi-start-on-ios). |
 | Simulated scanner for apps' tests | — | Done (`PhastPhotoTesting`: `SimulatedScanner`, `SimulatedTransport`, `SimulatedPrint`) |
@@ -345,7 +345,7 @@ ballpoint: Vision read the name, the filter removed it, and at 0.003 ink the bac
 - Ports `_usb_device`, `_enter_usb`, `_xfer`, `command` (`ff680w.py:504-515`, `:567-630`).
 - Constants: VID `0x04B8`, PID `0x016B`; interface 0; OUT `0x01`, IN `0x82`; each chunk its own transfer;
   no lock; reset + 2 s + re-claim on a stuck device; 5 ms poll.
-- Sandbox entitlement `com.apple.security.device.usb`.
+- Unsandboxed apps only: macOS refuses IOUSBHost in the App Sandbox, even with `com.apple.security.device.usb`.
 
 **7.3 Transport choice.** USB if present, else Wi-Fi (`ff680w.py:530-550`).
 

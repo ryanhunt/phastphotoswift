@@ -2,10 +2,11 @@
 
 Does USB scanning work for a Mac app in the App Sandbox? This is one small app, signed twice: once as it is and once
 with `com.apple.security.app-sandbox` and `com.apple.security.device.usb`. Run both on the same Mac and scanner and
-compare. ScanSnip saw IOUSBHost refused in the sandbox and IOUSBLib work, with ScanSnap scanners on macOS 27.2. For the
-FF-680W this is not known.
+compare.
 
-**Not run yet, in any mode:** both apps build and sign, and the command line is tested. There are no results.
+**Result: no, not with IOUSBHost.** On macOS 27.3.1 the FF-680W works over USB from the unsandboxed app, and macOS
+refuses the same program in the sandbox, even with the USB entitlement (23 Dec 2026, [results](#results)). ScanSnip saw
+the same with ScanSnap scanners on macOS 27.2, where IOUSBLib did work in the sandbox. IOUSBLib isn't tried here yet.
 
 ```bash
 ./build.sh
@@ -39,26 +40,36 @@ For a held interface, keep it with one app and run the other with `--device` mea
 ```
 
 "IOUSBHost: claim and release the interface" gives the framework's own error code, because `USBTransport` reports every
-failure there as "in use by another app". With ScanSnap hardware on macOS 27.2 a sandbox refusal came back as
-`IOUSBHostErrorDomain 0xe00002c9`, which doesn't say why: the real reason, `0xe00002e2` (not permitted), was only in the
-system log. So don't judge by the code alone. It is the sandbox if the unsandboxed app gets through the same step and no
-other app has the scanner.
+failure there as "in use by another app". The code doesn't tell a sandbox refusal from a held interface: both are
+`IOUSBHostErrorDomain 0xe00002c9`. The system log does (in zsh `log` alone is a builtin, so use the full path):
+
+```bash
+/usr/bin/log show --last 5m --predicate 'process == "SandboxProbe" AND eventMessage CONTAINS "with reason"'
+```
+
+- **Sandbox:** "IOServiceOpen failed", also while another app holds the interface.
+- **Held by another app:** "Exclusive open of usb object failed".
 
 ## Results
 
-The output has no serial number, addresses or images. Record the macOS version, scanner firmware and connection
-(which port, any hub), and both apps' rows:
+FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026:
 
-| Step | Unsandboxed | Sandboxed |
+| Step | Unsandboxed | Sandboxed, with the USB entitlement |
 |---|---|---|
-| Enumerate | | |
-| IOUSBHost: claim and release the interface | | |
-| Open, command mode, INFO | | |
-| Status | | |
-| Duplex scan, 300 dpi | | |
-| Release, then a fresh open | | |
-| Start after a fresh open | | |
-| Interface held by the other app | | |
+| Enumerate | ok | ok |
+| IOUSBHost: claim and release the interface | ok | refused, `0xe00002c9`, "IOServiceOpen failed" |
+| Open, command mode, INFO | ok | refused |
+| Status | ok, feeder empty | not reached |
+| Release, then a fresh open | ok | not reached |
+| Claim while the other app holds the interface | refused, `0xe00002c9`, "Exclusive open of usb object failed" | refused, `0xe00002c9`, "IOServiceOpen failed" |
+| Duplex scan, 300 dpi | not run | not reached |
+| Start after a fresh open | not run | not reached |
 
-If IOUSBHost does everything in the sandbox, publish that and stop. If it is refused, the next step is to prove
-IOUSBLib (open, bulk transfers, cancelling an interrupt read) in this probe before anything changes in the package.
+- Ad hoc and development signatures gave the same result, and so did running the sandboxed app first.
+- No other process held the interface before the sandboxed runs, and the unsandboxed app worked straight after them.
+- The scan and Start steps weren't run: the sandboxed app can't open the scanner, so there is nothing to compare.
+
+The output has no serial number, addresses or images, so more results can be added here as printed.
+
+The next step is to prove IOUSBLib (open, bulk transfers, cancelling an interrupt read) in this probe before anything
+changes in the package.

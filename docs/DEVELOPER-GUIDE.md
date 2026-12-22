@@ -61,8 +61,9 @@ driver dependencies. The macOS test `WiFiDocumentTests` uses a simulated scanner
 - **Wi-Fi**. In the app's Info.plist, explain why the app needs the local network in
   `NSLocalNetworkUsageDescription`. List `_scanner._tcp` in `NSBonjourServices` for discovery.
 - **Sandboxed Mac apps**. Enable `com.apple.security.network.client` for Wi-Fi and
-  `com.apple.security.network.server` to accept Wi-Fi Start connections. For USB, enable
-  `com.apple.security.device.usb`.
+  `com.apple.security.network.server` to accept Wi-Fi Start connections. **USB doesn't work in the sandbox**: macOS 27.3.1
+  refuses `USBTransport`, even with `com.apple.security.device.usb`, and the error says the scanner is in use by another
+  app. Use Wi-Fi, or an app without the sandbox ([results](../Examples/SandboxProbe/README.md#results)).
 - **USB on iPad**. Use an M-series iPad and embed the [driver extension](../Drivers/PhastPhotoUSBDriver/README.md).
   Add `com.apple.developer.driverkit.communicates-with-drivers` to the app. Enable the driver in
   Settings → General → Drivers. To distribute it, request the DriverKit USB Transport entitlement
