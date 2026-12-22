@@ -21,8 +21,8 @@
 // OUT/raw and runs each print through PrintPipeline while the scan goes on; `process` does the same for raw
 // scans saved earlier. --metadata writes the scan's provenance (scanner model and firmware, scan time, dpi, colour,
 // side, pixel size) into each saved JPEG as EXIF/TIFF/XMP (ScanProvenance); the serial number only with
-// --metadata-serial (saved copies drop a serial their raw carries unless it is given). A metadata write that
-// fails is reported and the page saved without it: it never stops a scan.
+// --metadata-serial (processed copies drop a serial their raw carries unless it is given, and one it can't be
+// removed from isn't saved). A metadata write that fails is reported and the page saved without it: it never stops a scan.
 
 import Foundation
 import os
@@ -238,6 +238,7 @@ func summary(_ totals: PrintFolder.Totals) -> String {
         + "\(count(totals.backsSaved, "back")) saved, \(count(totals.skipped, "side")) skipped"
     if totals.duplicates > 0 { line += ", \(count(totals.duplicates, "duplicate")) flagged" }
     if totals.failed > 0 { line += ", \(totals.failed) failed" }
+    if totals.withheld > 0 { line += ", \(count(totals.withheld, "file")) not saved (serial number)" }
     return line
 }
 
@@ -482,8 +483,12 @@ func describe(_ page: SpooledPage) -> String {
             print(summary(totals))
             if totals.failed > 0 {
                 print("\(count(totals.failed, "print")) failed; the raw scans are in \(out.appending(path: "raw").path)")
-                processingFailed = true
             }
+            if totals.withheld > 0 {
+                print("\(count(totals.withheld, "file")) not saved, since the scanner's serial number couldn't be removed; "
+                    + "the raw scans are in \(out.appending(path: "raw").path)")
+            }
+            if totals.failed + totals.withheld > 0 { processingFailed = true }
         }
 
         if watch {
@@ -590,7 +595,7 @@ func describe(_ page: SpooledPage) -> String {
         }
         let totals = await folder.finish()
         print(summary(totals))
-        if totals.failed > 0 { processingFailed = true }
+        if totals.failed + totals.withheld > 0 { processingFailed = true }
 
     default:
         throw UsageError(description: usage)

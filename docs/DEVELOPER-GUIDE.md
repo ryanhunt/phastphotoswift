@@ -174,8 +174,15 @@ pixels with the tags. The fields, tags and PDF keys are the same as `ScanProvena
 information dictionary (`Subject`, `Creator`, `Producer`, `Keywords`, `CreationDate`), through PDFKit for an
 existing PDF or as `CGContext` auxiliary info for one you draw. An existing PDF keeps its own `Subject` and
 `Creator`, and keywords are merged; PDFKit on macOS 26 overwrites `Producer` and the dates. The serial number is
-written only if you set it, never into PDFs, and `write(to:removingSerialNumber:)` strips one from copies you
-share.
+written only if you set it, never into PDFs.
+
+**The serial number stays out of processed files.** `PrintPipeline` removes a serial the scan carries from every
+picture, back and enhanced copy it returns, and reads each file back to check. If it can't be sure, it doesn't return
+that file: the side is `nil`, `ProcessedPrint.withheld` lists it, and `warnings` has a message without the serial. The
+scan you passed in is unchanged, so keep it and try again. Set `PrintPipelineSettings.keepSerialNumber` to leave serials
+in. For copies you make yourself, `ScanProvenance.removingSerialNumber(from:)` does the same check and throws when it
+fails; `hasSerialNumber(in:)` only looks. Both cover EXIF `BodySerialNumber` and XMP `aux:SerialNumber`. They don't make
+a file anonymous: titles, places, maker notes and other tags stay.
 
 ```swift
 let info = try await session.info()
@@ -852,8 +859,9 @@ Pipeline options: `--no-crop`, `--keep-blank-backs`, `--duplicates flag|skip|off
 `--no-rotate`, and metadata `--album`, `--title`, `--description`, `--place`, `--date YYYY[-MM[-DD]]`,
 `--people "A, B"`, `--tags "X, Y"`. Raw scans keep `RawSpool`'s names (`<stamp>_scan_007_back.jpg`), which is
 how `process` pairs a back with its picture; any other JPEG is processed as a picture of its own. Each print's
-result is printed (saved files, skipped sides and why, back text, rotation, duplicates); a print that fails is
-reported, the run carries on, and the exit status is 1. The first Vision call at a new path can take about a
+result is printed (saved files, skipped sides and why, back text, rotation, duplicates); a print that fails, or a
+file not saved because the serial number couldn't be removed, is reported and counted, the run carries on, and the
+exit status is 1. The first Vision call at a new path can take about a
 minute while models load (`VisionWarmUp`). Release builds (`swift run -c release`) process prints many times
 faster than Debug.
 
@@ -861,8 +869,8 @@ faster than Debug.
 scan time, dpi, colour and side (the pixels are the scanner's, but the files are no longer byte for byte what it
 sent). Processed copies of such raws keep that, with their own size and side, whether or not `process` is given
 `--metadata`; `process --metadata` also stamps raws that carry nothing. `--metadata-serial` adds the serial number
-(it identifies your scanner): processed copies drop a serial their raw carries unless `--metadata-serial` is given
-to that run too. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
+(it identifies your scanner): processed copies drop a serial their raw carries, even one that is all the metadata it
+has, unless `--metadata-serial` is given to that run too. A copy the serial can't be removed from isn't saved. `--watch` opens its own sessions, so its files carry the model but not the firmware or serial.
 A page that can't be stamped is saved without it, with a note; it never stops a scan.
 
 ```bash

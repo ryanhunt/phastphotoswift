@@ -31,7 +31,7 @@ photos. **[Device]** code has run on the Mac's Vision only.
 | Back text, back policy, print assembly | 3.1, 3.3, 3.4 | Done (`BackText`, `BackPolicy`, `PrintAssembler`) |
 | Back OCR | 3.2, 3.5 | Code done (`BackReader`, `PenInk`); one real handwritten back read (28 Nov 2026), more needed **[Device]** |
 | Orientation tag, metadata | 4.1, 4.4 | Done (`PhotoOrientation`, `PhotoMetadata`, lossless) |
-| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`); the same fields as scansnipswift's (sheet and page numbers, stored size, `marksScanAsOriginal`, `addImage`) |
+| Scan provenance (not in ffscan) | 4.5 | Done (`ScanProvenance`: opt-in EXIF/TIFF/XMP for images, document info for PDFs; CLI `--metadata`); the same fields as scansnipswift's (sheet and page numbers, stored size, `marksScanAsOriginal`, `addImage`). `PrintPipeline` and the CLI take a scanner serial out of every processed file and check it is gone (`removingSerialNumber(from:)`) |
 | Face roll, scene fallback | 4.2, 4.3 | Code done (`AutoRotation`); four real prints (28 Nov 2026), more needed **[Device]** |
 | Duplicates | 5.1, 5.2 | Done (`Duplicates`, `DuplicateIndex`) |
 | Threshold on real rescans | 5.3 | Open **[HW]** |

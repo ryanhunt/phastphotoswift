@@ -22,7 +22,7 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// | resolution | TIFF `XResolution`, `YResolution`, `ResolutionUnit` (inches) |
 /// | dimensions | EXIF `PixelXDimension`, `PixelYDimension`, read from the image itself |
 /// | firmware | XMP `aux:Firmware` (Adobe's camera namespace) |
-/// | serial number | EXIF `BodySerialNumber`, only when set (it identifies the scanner: leave it out to share) |
+/// | serial number | EXIF `BodySerialNumber`, only when set (it identifies the scanner: leave it out to share, as ``PrintPipeline`` does) |
 /// | everything | EXIF `UserComment`, one readable line (``summary(width:height:)``) |
 ///
 /// EXIF `DateTimeOriginal` is **not** written unless ``marksScanAsOriginal`` is set: for a scanned print it is when
@@ -40,7 +40,8 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// Formats: JPEG and PNG keep everything. ImageIO's TIFF writer drops `OffsetTime*` and `UserComment` (the rest
 /// is kept); in a PNG it rewrites `xmp:CreateDate` from `DateTimeDigitized`, without the offset. A PNG's own photo
 /// date (EXIF `DateTimeOriginal`, XMP `photoshop:DateCreated`) is restated, since ImageIO's PNG copy dropped it.
-/// Removing a serial number from a TIFF re-encodes it (lossless, pixels unchanged; the compression may change):
+/// Removing a serial number (``removingSerialNumber(from:)``) from a TIFF re-encodes it (lossless, pixels unchanged;
+/// the compression may change):
 /// ImageIO's TIFF copy kept the EXIF tag whatever metadata it was given. JPEG and PNG are never re-encoded.
 /// ImageIO's PNG metadata copies are lossy in places beyond this type: after a ``PhotoMetadata`` write to a PNG,
 /// iOS had dropped TIFF `Model` and macOS an EXIF `BodySerialNumber` (macOS and iOS 27.2). JPEG is the reliable
@@ -146,8 +147,9 @@ public struct ScanProvenance: Equatable, Sendable {
 
     /// Returns `data` (JPEG, PNG or TIFF) with the provenance written in, everything else untouched.
     ///
-    /// - Parameter removingSerialNumber: also delete a `BodySerialNumber` the file already has (when this
-    ///   provenance sets none). Use it for copies made to share: a serial on the original otherwise follows it.
+    /// - Parameter removingSerialNumber: also delete a serial number the file already has (when this provenance
+    ///   sets none). A serial on the original otherwise follows its copies. To be sure of a copy you share, use
+    ///   ``removingSerialNumber(from:)``, which reads the result back.
     public func write(to data: Data, removingSerialNumber: Bool = false) throws -> Data {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = CGImageSourceGetType(source) as String? else {
@@ -157,8 +159,8 @@ public struct ScanProvenance: Equatable, Sendable {
             throw ScanProvenanceError.unsupportedFormat(type)
         }
         let existing = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
-        let dropSerial = removingSerialNumber && serialNumber == nil
-            && existing.flatMap { CGImageMetadataCopyTagWithPath($0, nil, "exifEX:BodySerialNumber" as CFString) } != nil
+        let withSerial = removingSerialNumber && serialNumber == nil ? Self.metadataWithSerialNumber(source) : nil
+        let dropSerial = withSerial != nil
         guard !isEmpty || dropSerial else { return data }
 
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
@@ -169,8 +171,8 @@ public struct ScanProvenance: Equatable, Sendable {
         let shown = (5...8).contains(orientation) ? (height, width) : (width, height)
 
         // Removing a tag needs the whole metadata (a merge can only add), so start from a copy of it then.
-        let patch: CGMutableImageMetadata = dropSerial ? CGImageMetadataCreateMutableCopy(existing!)! : CGImageMetadataCreateMutable()
-        if dropSerial { CGImageMetadataRemoveTagWithPath(patch, nil, "exifEX:BodySerialNumber" as CFString) }
+        let patch = withSerial ?? CGImageMetadataCreateMutable()
+        if dropSerial { for tag in Self.serialNumberTags { CGImageMetadataRemoveTagWithPath(patch, nil, tag as CFString) } }
         guard !isEmpty else {
             Self.restatePhotoDate(of: source, existing: existing, into: patch)
             return try Self.rewrite(source, patch, merge: false)
@@ -273,7 +275,18 @@ public struct ScanProvenance: Equatable, Sendable {
         if type as String == UTType.tiff.identifier {
             guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
                   let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else { throw PhotoMetadataError.writeFailed }
-            CGImageDestinationAddImageAndMetadata(destination, image, patch, nil)
+            // The orientation and resolution in `patch` are ignored here (macOS 27.3): they have to come as properties.
+            func number(_ path: String) -> Double? {  // "600" or "600/1"
+                let parts = (CGImageMetadataCopyStringValueWithPath(patch, nil, path as CFString) as String?)?
+                    .split(separator: "/").compactMap { Double($0) } ?? []
+                return parts.count == 2 && parts[1] != 0 ? parts[0] / parts[1] : parts.first
+            }
+            let toDPI = number("tiff:ResolutionUnit") == 3 ? 2.54 : 1  // 3 is per centimetre
+            var props: [CFString: Any] = [:]
+            props[kCGImagePropertyOrientation] = number("tiff:Orientation").map { Int($0) }
+            props[kCGImagePropertyDPIWidth] = number("tiff:XResolution").map { $0 * toDPI }
+            props[kCGImagePropertyDPIHeight] = number("tiff:YResolution").map { $0 * toDPI }
+            CGImageDestinationAddImageAndMetadata(destination, image, patch, props as CFDictionary)
             guard CGImageDestinationFinalize(destination) else { throw PhotoMetadataError.writeFailed }
             return out as Data
         }
@@ -281,7 +294,7 @@ public struct ScanProvenance: Equatable, Sendable {
               CGImageDestinationCopyImageSource(destination, source, [kCGImageDestinationMetadata: patch] as CFDictionary, nil) else {
             throw PhotoMetadataError.writeFailed
         }
-        return out as Data
+        return type as String == UTType.png.identifier ? trimmingXMPChunk(ofPNG: out as Data) : out as Data
     }
 
     /// EXIF `UserComment` is written as ASCII (ImageIO turns anything else into `?`).

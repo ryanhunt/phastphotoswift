@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import os
 import Testing
 @testable import phastphoto
 import PhastPhotoImaging
@@ -169,6 +170,95 @@ private func names(in folder: URL) -> [String] {
             #expect(comment.contains("50 dpi, color, picture side, \(height) x \(width) px"), "\(comment)")
             #expect(!comment.contains("back side") && !comment.contains("360 x 240"))
         }
+    }
+
+    /// A raw whose only metadata is a serial number: nothing the folder reads as provenance.
+    static func serialOnly(_ jpeg: Data) throws -> Data {
+        let metadata = CGImageMetadataCreateMutable()
+        CGImageMetadataSetValueWithPath(metadata, nil, "exifEX:BodySerialNumber" as CFString, "TEST000000" as CFString)
+        let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil)), out = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil))
+        try #require(CGImageDestinationCopyImageSource(destination, source, [kCGImageDestinationMetadata: metadata] as CFDictionary, nil))
+        #expect(ScanProvenance.read(from: out as Data) == nil)
+        return out as Data
+    }
+
+    static func hasSerial(_ data: Data) -> Bool { data.range(of: Data("TEST000000".utf8)) != nil }
+
+    /// That raw's serial reaches the front, back and enhanced copy only with `--metadata-serial`.
+    @Test(arguments: [(false, false), (true, false), (true, true), (false, true)])
+    func aSerialAloneStaysOutOfTheCopies(metadata: Bool, keepSerial: Bool) async throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let folder = PrintFolder(directory: out, mode: .both,
+                                 settings: PrintPipelineSettings(duplicates: .off, enhancement: EnhancementOptions()),
+                                 analyzer: FakeAnalyzer(), stamp: "S",
+                                 provenance: metadata ? ScanProvenance(software: "phastphoto") : nil,
+                                 keepSerialNumber: keepSerial, warmUp: false, log: { _ in })
+        await folder.add(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: try Self.serialOnly(Scans.stampedBack())))
+        await folder.add(ScannedPage(index: 0, side: .b, width: 0, height: 0, jpeg: try Self.serialOnly(Scans.picture())))
+        #expect(await folder.finish() == PrintFolder.Totals(prints: 1, picturesSaved: 1, backsSaved: 1))
+        for name in ["S_scan_001.jpg", "S_scan_001_back.jpg", "Enhanced/S_scan_001.jpg"] {
+            let saved = try Data(contentsOf: out.appending(path: name))
+            #expect(Self.hasSerial(saved) == keepSerial, "\(name)")
+        }
+    }
+
+    /// Fails the removals whose numbers (from 0) are given, with an error that would give the serial away.
+    private static func failing(_ failures: Set<Int>) -> @Sendable (Data) throws -> Data {
+        struct Failure: LocalizedError { var errorDescription: String? { "couldn't remove TEST000000" } }
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        return { data in
+            let call = calls.withLock { $0 += 1; return $0 - 1 }
+            if failures.contains(call) { throw Failure() }
+            return try ScanProvenance.removingSerialNumber(from: data)
+        }
+    }
+
+    /// A file the serial can't be taken out of isn't saved. It is counted and reported without the serial, the raw scan
+    /// and the files already there are left alone, and the next print is processed.
+    @Test func aFileThatCannotBeClearedIsNotSaved() async throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let raw = out.appending(path: "raw.jpeg"), existing = out.appending(path: "S_scan_001.jpg")
+        let scan = try Self.serialOnly(Scans.picture())
+        try scan.write(to: raw)
+        try Data("keep me".utf8).write(to: existing)
+        let log = Log()
+        let folder = PrintFolder(directory: out, mode: .fast, settings: PrintPipelineSettings(duplicates: .off),
+                                 analyzer: FakeAnalyzer(), stamp: "S", warmUp: false, removeSerialNumber: Self.failing([0]),
+                                 log: log.append)
+        for index in 0 ... 1 {
+            await folder.add(ScannedPage(index: index, side: .a, width: 0, height: 0, jpeg: try Data(contentsOf: raw)))
+        }
+        let totals = await folder.finish()
+        #expect(totals == PrintFolder.Totals(prints: 2, picturesSaved: 1, withheld: 1))
+        #expect(names(in: out) == ["S_scan_001.jpg", "S_scan_002.jpg", "raw.jpeg"])
+        #expect(try Data(contentsOf: existing) == Data("keep me".utf8))
+        #expect(try Data(contentsOf: raw) == scan)
+        #expect(!Self.hasSerial(try Data(contentsOf: out.appending(path: "S_scan_002.jpg"))))
+        #expect(log.lines.prefix(2) == ["print 1: nothing saved",
+                                        "print 1: warning: picture not saved: couldn't remove the scanner's serial number from it"])
+        #expect(!log.lines.contains { $0.contains("TEST000000") })
+        #expect(summary(totals) == "2 prints: 1 picture and 0 backs saved, 0 sides skipped, 1 file not saved (serial number)")
+    }
+
+    /// `--metadata` stamps a file that is already clear of the serial. If that can't be checked again, the file is saved as
+    /// it was before the stamp.
+    @Test func aStampThatCannotBeCheckedIsLeftOut() async throws {
+        let out = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let log = Log()
+        let folder = PrintFolder(directory: out, mode: .fast, settings: PrintPipelineSettings(duplicates: .off),
+                                 analyzer: FakeAnalyzer(), stamp: "S", provenance: ScanProvenance(software: "phastphoto"),
+                                 warmUp: false, removeSerialNumber: Self.failing([1]), log: log.append)
+        await folder.add(ScannedPage(index: 0, side: .a, width: 0, height: 0, jpeg: try Self.serialOnly(Scans.picture())))
+        #expect(await folder.finish() == PrintFolder.Totals(prints: 1, picturesSaved: 1))
+        let saved = try Data(contentsOf: out.appending(path: "S_scan_001.jpg"))
+        #expect(!Self.hasSerial(saved))
+        #expect(!saved.contains(Data("phastphoto".utf8)))
+        #expect(log.lines.first == "note: couldn't write the scan metadata")
+        #expect(!log.lines.contains { $0.contains("TEST000000") })
     }
 
     /// Without --metadata, a raw that carries no provenance gets none added.
