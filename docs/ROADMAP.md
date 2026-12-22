@@ -17,14 +17,14 @@ First hardware runs on 27–28 November 2026 (firmware 18.60.SP14P2): `INFO`, `S
 over Wi-Fi (Mac) and USB (M1 iPad Pro, 7.5); paper-end detection with hardware crop on an A4 print, two receipts
 and four 6×4 prints (1.1); and a first processing run on those four prints (Mac, `scan --process --enhance`, see
 1.1). Later checks: USB from a Mac (7.2) and an iPhone over Wi-Fi at 300 and 600 dpi (PLAN 10.7). Still open:
-the rest of the **[HW]** checklist (cover open, lock expiry, Epson Scan 2 holding the scanner, sleep), the
+the rest of the **[HW]** checklist (cover open, lock expiry, sleep), the
 raw corpus, software crop on real scans, duplicates on real rescans, and judging enhancement and red-eye on real
 photos. **[Device]** code has run on the Mac's Vision only.
 
 | Area | Packets | Status |
 |---|---|---|
 | Protocol, Wi-Fi client, CLI (first port) | — | Done |
-| Session safety | 0.1–0.6 | Done: serialised exchanges, `sessionBusy`, overlapping `open()`/`close()` share one attempt (simulated and loopback only), graceful stop, FF-680W-only discovery with model check, settings limits and `photoDefaults`, `SideMode`, CLI flags, `RawSpool` |
+| Session safety | 0.1–0.6 | Done: serialised exchanges, `sessionBusy`, overlapping `open()`/`close()` share one attempt (checked on the FF-680W, 1.1), graceful stop, FF-680W-only discovery with model check, settings limits and `photoDefaults`, `SideMode`, CLI flags, `RawSpool` |
 | Hardware check, raw corpus | 1.1, 1.2 | Started: scans and paper end work; most of the checklist and the corpus open **[HW]** |
 | Crop and ink | 2.1–2.5 | Done (`RGBImage`, `PhotoBox`, `PhotoQuad`, `AutoCrop`, `InkFraction`) |
 | Crop on real scans | 2.6 | Open **[HW]** |
@@ -123,7 +123,7 @@ on newer firmware.
 - `#lft` appears only on the last side.
 - Hard cancel mid-page, and graceful stop: jam or lock afterwards?
 - Close, then a second client can lock.
-- Busy hello names the holder while Epson Scan 2 holds the scanner.
+- Busy hello names the holder while Epson Scan 2 holds the scanner. *Done, 23 Dec 2026, below.*
 - Does a dropped session's lock expire (the lock payload ends `01 2C` = 300; try 300 s)?
 - A Bonjour endpoint connects with IPv4 forced.
 - First run on an iOS device (permission prompt, refusal).
@@ -135,6 +135,19 @@ USB; single-sided and duplex scans complete. With `PEDT` alone every page was 36
 at 300 dpi, the `#ACQ` maximum) and a stack stopped after its first print, over USB, over Wi-Fi and with
 ffscan's own code. Fixed by sending `CRP ` with `PEDT` (above): an A4 print came back 8.3 × 11.75 in, and two
 receipts one page each.
+
+**Session, busy and serial checks (23 December 2026, firmware 18.60.SP14P2, Mac with macOS 27.3.1):**
+- *Overlapping opens:* two at once shared one connection and one release in 10 of 10 rounds over Wi-Fi (70–320 ms)
+  and 10 of 10 over USB (650–680 ms).
+- *Cancel and `close()` during an open:* 0–600 ms in, with one of two callers cancelled, all cancelled, or `close()`
+  called, over both; then 80 more over Wi-Fi, 5 ms apart. A new session opened at once every time. Over USB an
+  abandoned open finishes its exchange first, up to 0.7 s.
+- *Held scanner:* with only Epson Scan 2's (6.7.84) window open on the network scanner, and with a second client of
+  ours, `open()` throws `busy` in 25–36 ms and the holder isn't disturbed. It can be opened as soon as the holder lets go.
+- *Serial:* a duplex 300 dpi scan saved with `--metadata-serial`. The serial was in both raw files and in the copies
+  made with `--metadata-serial`, and nowhere in the bytes of the default, enhanced or described copies. The picture
+  data of the copies that aren't enhanced is the raw's, byte for byte.
+- *Start over USB* after overlapping opens: two presses received, and a new session opened after each.
 
 **First processing run (28 November 2026, Mac, Wi-Fi, 300 dpi, `scan --sides both --process --enhance`):** four
 6×4 prints of people, 48 s for the stack. The scanner feeds the bottom of the stack first. Hardware crop cut each

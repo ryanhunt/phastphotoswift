@@ -346,7 +346,7 @@ import UniformTypeIdentifiers
         var stale = png
         stale.insert(contentsOf: Data(repeating: 0x41, count: 20), at: end.upperBound)
         let length = end.upperBound - type.upperBound + 20
-        stale.replaceSubrange((type.lowerBound - 4) ..< type.lowerBound, with: [24, 16, 8, 0].map { UInt8(length >> $0 & 0xFF) })
+        stale.replaceSubrange((type.lowerBound - 4) ..< type.lowerBound, with: withUnsafeBytes(of: UInt32(length).bigEndian) { Data($0) })
         #expect(ScanProvenance.trimmingXMPChunk(ofPNG: stale) == png)
         for broken in [Data(), Data(png.prefix(png.count / 2)), Data("not a png".utf8)] {
             #expect(ScanProvenance.trimmingXMPChunk(ofPNG: broken) == broken)

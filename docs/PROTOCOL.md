@@ -53,10 +53,11 @@ offset  0  'I' 'S'
 | `0x2101` | → | Unlock. Reply `0xA101`, empty. |
 | `0x2000` | → | ESC/I data. Payload = `data_len (u32)` + `reply_len (u32)` + data. Reply `0xA000`. |
 
-> Local note: the first version of this client noted that a busy scanner resets the connection instead of answering the
-> lock, without saying what its hello was. So a scanner that hangs up on the lock is reported as busy whatever its hello
-> said, and one that doesn't answer as timed out. A NAK (`15`) in the lock reply is read as a refusal too: a guess from
-> the USB side, not seen on a scanner.
+> Local note: checked on an FF-680W (firmware 18.60) on 23 Dec 2026, held by Epson Scan 2 and by a second client of ours.
+> The hello is 12 bytes and names the holder, then the scanner closes the connection without answering a lock. Its holder
+> isn't disturbed. A scanner that hangs up on the lock is reported as busy whatever its hello said, and one that doesn't
+> answer as timed out. A NAK (`15`) in the lock reply is read as a refusal too: a guess from the USB side, not seen on a
+> scanner.
 
 **The scanner never sends more than `reply_len` bytes.** To read a reply body you send another `0x2000`
 packet with no data and `reply_len` = the number of bytes still wanted. A command sent with `reply_len` larger
