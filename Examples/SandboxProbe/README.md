@@ -10,8 +10,9 @@ and macOS refuses IOUSBHost to the same program in the sandbox, even with the US
 it and open it again ([results](#iousblib-results)). ScanSnip saw the same with ScanSnap scanners on macOS 27.2, scans
 included.
 
-`USBTransport` now uses IOUSBLib in a sandboxed app and IOUSBHost elsewhere. **That adapter hasn't met a scanner yet**: the
-results below come from this probe's own IOUSBLib code. `sandboxed --device --scan --start` is the check.
+`USBTransport` now uses IOUSBLib in a sandboxed app and IOUSBHost elsewhere. From the sandboxed app it opened the scanner,
+sent commands, also while a Start read waited, and released it ([results](#usbtransport-results)). **A scan and a real Start
+press haven't been tried that way.**
 
 ```bash
 ./build.sh
@@ -137,7 +138,23 @@ FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91), 23 Dec 2026, developm
   the sandbox's refusal, so only IOUSBLib tells an app that another program has the scanner.
 - After the hold ended, the sandboxed app opened the scanner again.
 
-Still to check with the package's adapter, in the sandboxed app: everything above, a duplex scan, a real Start press,
-commands while the Start read waits, unplugging the cable during a scan and during a Start wait, and a device reset.
+### USBTransport results
+
+`--device`, which goes through the package's `USBTransport`. FF-680W, firmware 18.60.SP14P2, USB, macOS 27.3.1 (26C91),
+23 Dec 2026, development signature:
+
+| Step | Unsandboxed, IOUSBHost | Sandboxed, IOUSBLib |
+|---|---|---|
+| Enumerate | ok | ok |
+| IOUSBHost: claim and release the interface | ok | refused, `0xe00002c9`, as expected |
+| Open, command mode, INFO | ok | ok |
+| Status | ok, feeder empty | ok, feeder empty |
+| Release, then a fresh open | ok | ok |
+| INFO and status while a Start read waits | ok, the release ended the read | ok, the release ended the read |
+| Duplex scan, 300 dpi | not run | not run |
+| Start press | not run | not run |
+
+Still to check in the sandboxed app: a duplex scan, a real Start press, unplugging the cable during a scan and during a
+Start wait, opening while another app holds the scanner, and a device reset.
 
 The output has no serial number, addresses or images, so results can be added here as printed.
