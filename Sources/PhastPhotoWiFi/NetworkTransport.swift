@@ -87,14 +87,16 @@ public actor NetworkTransport: ScannerTransport {
                 let hello = try await greeting(on: conn, claim: claim)
                 self.hello = hello
                 try claim.willLock()
-                // a busy scanner resets the connection instead of answering
-                let reply = try? await guarded(conn) {
-                    try await Self.send(lock, on: conn)
-                    return try await Self.receivePacket(conn, maximumLength: 1)
+                let answer: Result<ISPacket, Error>
+                do {
+                    answer = .success(try await guarded(conn) {
+                        try await Self.send(lock, on: conn)
+                        return try await Self.receivePacket(conn, maximumLength: 1)
+                    })
+                } catch {
+                    answer = .failure(error)
                 }
-                guard reply == ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge])) else {
-                    throw ScannerError.busy(holder: hello.holderAddress)
-                }
+                if let failure = Self.lockFailure(answer, hello: hello) { throw failure }
             } onCancel: {
                 claim.giveUp()
             }
@@ -110,6 +112,28 @@ public actor NetworkTransport: ScannerTransport {
             // report it like a failed connect rather than as a raw NWError.
             if error is ScannerError || error is CancellationError { throw error }
             throw ScannerError.connectionFailed(error.localizedDescription)
+        }
+    }
+
+    /// Why the scanner isn't locked now, or nil if it is. It is in use only if it said so: in its hello, with a NAK, or by
+    /// closing the connection instead of answering, as a busy scanner does. One that says nothing, or something else, has
+    /// another problem, and "in use" would send people looking for a client that isn't there.
+    static func lockFailure(_ answer: Result<ISPacket, Error>, hello: ScannerHello) -> Error? {
+        let granted = ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge]))
+        let refused = ISPacket(type: ISPacketType.lock.reply, payload: Data([0x15]))  // NAK
+        if case .success(granted) = answer { return nil }
+        if case .busy = hello.availability { return ScannerError.busy(holder: hello.holderAddress) }
+        if let holder = hello.holderAddress { return ScannerError.busy(holder: holder) }
+        switch answer {
+        case .success(refused), .failure(ScannerError.connectionClosed), .failure(NWError.posix(.ECONNRESET)),
+             .failure(NWError.posix(.ECONNABORTED)), .failure(NWError.posix(.EPIPE)), .failure(NWError.posix(.ENOTCONN)):
+            return ScannerError.busy(holder: nil)
+        case .success(let reply) where reply.type != granted.type:
+            return ScannerError.unexpectedPacket(type: reply.type.rawValue)
+        case .success, .failure(is ProtocolError):
+            return ScannerError.connectionFailed("The scanner sent an invalid reply to the lock.")
+        case .failure(let error):
+            return error
         }
     }
 

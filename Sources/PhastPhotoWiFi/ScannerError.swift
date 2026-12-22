@@ -2,8 +2,11 @@ import Foundation
 import PhastPhotoProtocol
 
 public enum ScannerError: Error, Sendable, LocalizedError {
-    /// Another client holds the scanner. If nothing else is scanning, a previous session didn't release it:
-    /// switch the scanner off and on.
+    /// Another client holds the scanner: it said so, or turned the lock down. If nothing else is scanning, a previous
+    /// session didn't release it: switch the scanner off and on. A scanner that doesn't answer is ``timedOut`` instead.
+    ///
+    /// `holder` is that client's network address, if the scanner gave it. Keep it private: ``errorDescription`` leaves it
+    /// out, but describing the error itself doesn't.
     case busy(holder: String?)
     case connectionFailed(String)
     case connectionClosed
@@ -33,9 +36,9 @@ public enum ScannerError: Error, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .busy(let holder):
-            "The scanner is in use by \(holder ?? "another client"). If nothing else is scanning, a previous "
-                + "session didn't release it: switch the scanner off and on."
+        case .busy:
+            "The scanner is in use by another client. If nothing else is scanning, a previous session didn't release it: "
+                + "switch the scanner off and on."
         case .connectionFailed(let reason):
             "Couldn't connect to the scanner: \(reason)" + (reason.last.map { ".?!".contains($0) } == true ? "" : ".")
         case .connectionClosed: "The scanner closed the connection."

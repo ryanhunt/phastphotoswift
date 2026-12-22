@@ -176,6 +176,80 @@ final class ISTestServer: Sendable {
         }
     }
 
+    /// What a scanner can do with the lock, and what each hello makes of it.
+    enum LockAnswer: String, CaseIterable, Sendable {
+        case none, refusal, hangUp, wrongType, wrongPayload, empty, oversized
+
+        /// The error after a hello that said the scanner was free. Only a scanner that turned the lock down is in use:
+        /// a silent one was reported as busy too, and people went looking for the other client.
+        var errorWhenFree: String {
+            switch self {
+            case .none: "timedOut"
+            case .refusal, .hangUp: "busy(holder: nil)"
+            case .wrongType: "unexpectedPacket(type: 40960)"
+            case .wrongPayload, .empty: #"connectionFailed("The scanner sent an invalid reply to the lock.")"#
+            case .oversized: #"connectionFailed("The scanner sent an oversized IS reply.")"#
+            }
+        }
+
+        var packet: ISPacket? {
+            switch self {
+            case .none, .hangUp: nil
+            case .refusal: ISPacket(type: ISPacketType.lock.reply, payload: Data([0x15]))
+            case .wrongType: ISPacket(type: ISPacketType.data.reply, payload: Data([ESCI2.acknowledge]))
+            case .wrongPayload: ISPacket(type: ISPacketType.lock.reply, payload: Data([0x42]))
+            case .empty: ISPacket(type: ISPacketType.lock.reply)
+            case .oversized: ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge, 0]))
+            }
+        }
+    }
+
+    @Test(arguments: LockAnswer.allCases, [false, true])
+    func onlyARefusedLockMeansBusy(answer: LockAnswer, busyHello: Bool) async throws {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let server = try ISTestServer(
+            scanner: SimulatedScanner(),
+            hello: busyHello ? Data([1, 4, 0x81, 0, 1, 1, 1, 4, 192, 0, 2, 7]) : Data([1, 4, 0, 0, 0]),
+            lockReply: {
+                if answered.withLock({ defer { $0 = true }; return $0 }) {
+                    return ISPacket(type: ISPacketType.lock.reply, payload: Data([ESCI2.acknowledge]))
+                }
+                if answer == .none { for await _ in gate { break } }
+                return answer.packet
+            })
+        let port = try await server.start()
+        defer { release.finish(); server.stop() }
+        let transport = NetworkTransport(host: "127.0.0.1", port: port, timeout: answer == .none ? .seconds(2) : patience)
+        do {
+            try await transport.open()
+            Issue.record("opened")
+        } catch {
+            #expect(String(describing: error) == (busyHello ? #"busy(holder: Optional("192.0.2.7"))"# : answer.errorWhenFree))
+            #expect(!error.localizedDescription.contains("192.0.2.7"))  // kept for the app, not for its messages
+        }
+        #expect(server.packetTypes == [.lock])
+        try await transport.open()  // nothing left over from the failed attempt
+        await transport.close()
+        #expect(server.packetTypes == [.lock, .lock, .unlock])
+    }
+
+    /// The ways a connection ends under the lock. The scanner hanging up is a refusal; this end's network failing isn't.
+    @Test func lockFailureTellsHangingUpFromOtherErrors() {
+        let free = ScannerHello(payload: Data([1, 4, 0, 0, 0]))
+        func outcome(_ error: Error) -> String { NetworkTransport.lockFailure(.failure(error), hello: free).map { String(describing: $0) } ?? "locked" }
+        for error in [ScannerError.connectionClosed, NWError.posix(.ECONNRESET), NWError.posix(.EPIPE), NWError.posix(.ENOTCONN),
+                      NWError.posix(.ECONNABORTED)] as [Error] {
+            #expect(outcome(error) == "busy(holder: nil)", "\(error)")
+        }
+        #expect(outcome(ScannerError.timedOut) == "timedOut")
+        for error in [NWError.posix(.ENETDOWN), .posix(.EHOSTUNREACH), .posix(.ETIMEDOUT)] {
+            #expect(outcome(error) == String(describing: error))  // `claim` makes it a failed connection
+        }
+        #expect(outcome(ProtocolError.badPacketHeader(Data([1, 2, 3])))
+                == #"connectionFailed("The scanner sent an invalid reply to the lock.")"#)
+    }
+
     @Test func connectionRefused() async throws {
         // bind and release a port so nothing listens on it
         let server = try ISTestServer(scanner: SimulatedScanner())

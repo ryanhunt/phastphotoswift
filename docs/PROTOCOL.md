@@ -53,6 +53,11 @@ offset  0  'I' 'S'
 | `0x2101` | → | Unlock. Reply `0xA101`, empty. |
 | `0x2000` | → | ESC/I data. Payload = `data_len (u32)` + `reply_len (u32)` + data. Reply `0xA000`. |
 
+> Local note: the first version of this client noted that a busy scanner resets the connection instead of answering the
+> lock, without saying what its hello was. So a scanner that hangs up on the lock is reported as busy whatever its hello
+> said, and one that doesn't answer as timed out. A NAK (`15`) in the lock reply is read as a refusal too: a guess from
+> the USB side, not seen on a scanner.
+
 **The scanner never sends more than `reply_len` bytes.** To read a reply body you send another `0x2000`
 packet with no data and `reply_len` = the number of bytes still wanted. A command sent with `reply_len` larger
 than the 64-byte header (to get header and body in one go) is never answered, and the scanner then stays locked

@@ -525,6 +525,10 @@ list, including busy scanners and scanners paired to other receivers. Show `scan
 reads the TCP greeting and reports `.available`, `.busy(holder:)` or `.unknown`. A busy scanner can still
 be registered to this app. Keep the holder's network address private.
 
+`open()` throws `ScannerError.busy(holder:)` only if the scanner's greeting says it is in use, it refuses the lock, or it
+hangs up instead of answering. A scanner that never answers the lock throws `timedOut`, and an answer that makes no sense
+`unexpectedPacket` or `connectionFailed`. The holder's address is in the associated value only, not in the message.
+
 After the user selects a `DiscoveredScanner`, read its registration and health independently.
 Neither read takes a scan lock. Keep the scanner visible if either read fails.
 
