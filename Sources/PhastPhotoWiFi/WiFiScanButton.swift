@@ -212,8 +212,8 @@ public struct WiFiScanButton: Sendable {
         let timeout: Duration = .seconds(5)
         let connection = NWConnection(to: endpoint, using: NetworkTransport.parameters(for: endpoint, timeout: timeout))
         defer { connection.cancel() }
-        try await Self.bounded(connection, queue: queue, timeout: timeout) {
-            try await NetworkTransport.start(connection, queue: queue)
+        try await Self.bounded(connection, queue: queue, timeout: timeout) { limit in
+            try await NetworkTransport.start(connection, queue: queue, limit: limit)
         }
         guard let path = connection.currentPath,
               case .hostPort(.ipv4(let peer), _) = path.remoteEndpoint,
@@ -353,8 +353,8 @@ public struct WiFiScanButton: Sendable {
                 let connection = NWConnection(host: .ipv4(scanner), port: NWEndpoint.Port(rawValue: EpsonPushScan.port)!,
                                               using: parameters)
                 defer { connection.cancel() }
-                try await bounded(connection, queue: queue, timeout: .seconds(4)) {
-                    try await NetworkTransport.start(connection, queue: queue)
+                try await bounded(connection, queue: queue, timeout: .seconds(4)) { limit in
+                    try await NetworkTransport.start(connection, queue: queue, limit: limit)
                     let ids = window.begin(after: lastTransaction)
                     for (index, id) in ids.enumerated() {
                         try Task.checkCancellation()
@@ -397,8 +397,8 @@ public struct WiFiScanButton: Sendable {
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(local), port: .any)
             let connection = NWConnection(host: host, port: port, using: parameters)
             defer { connection.cancel() }
-            try await bounded(connection, queue: queue, timeout: .seconds(5)) {
-                try await NetworkTransport.start(connection, queue: queue)
+            try await bounded(connection, queue: queue, timeout: .seconds(5)) { limit in
+                try await NetworkTransport.start(connection, queue: queue, limit: limit)
                 try await sendBurst { try await send(reply, over: connection) }
             }
         }
@@ -433,8 +433,8 @@ public struct WiFiScanButton: Sendable {
             let headers: EpsonPushScan.Headers
             let request: EpsonPushScan.Request
             do {
-                let message = try await bounded(connection, queue: queue, timeout: .seconds(4)) {
-                    try await NetworkTransport.start(connection, queue: queue)
+                let message = try await bounded(connection, queue: queue, timeout: .seconds(4)) { limit in
+                    try await NetworkTransport.start(connection, queue: queue, limit: limit)
                     return try await readRequest(connection)
                 }
                 guard let parsed = EpsonPushScan.Request(body: message.body), parsed.product == EpsonPushScan.pid else {
@@ -471,7 +471,7 @@ public struct WiFiScanButton: Sendable {
             }
             try Task.checkCancellation()
             let response = headers.response(to: request, ok: ok)
-            try await bounded(connection, queue: queue, timeout: .seconds(4)) {
+            try await bounded(connection, queue: queue, timeout: .seconds(4)) { _ in
                 try await send(response, over: connection)
             }
             // The scanner closes first. Do not block the next callback or acquisition on FIN.
@@ -527,11 +527,12 @@ public struct WiFiScanButton: Sendable {
     }
 
     private static func bounded<T>(_ connection: NWConnection, queue: DispatchQueue, timeout: Duration,
-                                   operation: () async throws -> T) async throws -> T {
-        let timer = DispatchWorkItem { connection.cancel() }
-        queue.asyncAfter(deadline: .now() + timeout.dispatchInterval, execute: timer)
-        defer { timer.cancel() }
-        return try await withTaskCancellationHandler(operation: operation, onCancel: { connection.cancel() })
+                                   operation: (TimeLimit) async throws -> T) async throws -> T {
+        let limit = TimeLimit(connection, queue: queue, after: timeout)
+        defer { limit.stop() }
+        return try await withTaskCancellationHandler {
+            try await operation(limit)
+        } onCancel: { connection.cancel() }
     }
 
     static func start(_ listener: NWListener, queue: DispatchQueue,

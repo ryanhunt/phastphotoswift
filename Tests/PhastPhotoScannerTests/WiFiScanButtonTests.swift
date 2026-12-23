@@ -288,7 +288,9 @@ struct WiFiScanButtonTests {
         let timeout = DispatchWorkItem { connection.cancel() }
         queue.asyncAfter(deadline: .now() + 5, execute: timeout)
         defer { timeout.cancel(); connection.cancel() }
-        try await NetworkTransport.start(connection, queue: queue)
+        let limit = TimeLimit(connection, queue: queue, after: .seconds(10))
+        defer { limit.stop() }
+        try await NetworkTransport.start(connection, queue: queue, limit: limit)
         // Split the header terminator across writes and coalesce its tail with the start of the body.
         for fragment in [Data((head + "\r\n\r").utf8), Data([10]) + soap.prefix(11), Data(soap.dropFirst(11))] {
             try await withCheckedThrowingContinuation { (sent: CheckedContinuation<Void, Error>) in
