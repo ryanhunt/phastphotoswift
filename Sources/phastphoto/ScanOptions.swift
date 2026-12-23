@@ -18,11 +18,11 @@ func scanSettings(from args: inout [String]) throws -> ScanSettings {
     }
 
     let shortcuts: [String: ScanSettings] = [
-        "-photo": .photo, "--photo": .photo, "-document": .document, "--document": .document
+        "-photo": .photo, "--photo": .photo, "-document": .document, "--document": .document, "--glass": .glass
     ]
     let selectors = args.indices.filter { args[$0] == "--preset" || shortcuts[args[$0]] != nil }
     guard selectors.count <= 1 else {
-        throw UsageError(description: "choose only one of -photo, -document or --preset")
+        throw UsageError(description: "choose only one of -photo, -document, --preset or --glass")
     }
     var settings = ScanSettings()
     if let index = selectors.first, let template = shortcuts[args[index]] {

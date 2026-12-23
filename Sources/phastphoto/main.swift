@@ -46,6 +46,9 @@ let usage = """
                                          [--width INCHES] [--length INCHES] [--no-hardware-crop]
                                          [--sides picture|both|back|fast] [--watch | --on-start] [--out DIR]
                                          [--metadata [--metadata-serial]] [--process [PIPELINE OPTIONS]]
+           phastphoto [--scanner NAME | --host HOST | --usb] scan --glass [--dpi N] [--quality N] [--color ... | --gray]
+                                         [--gamma 1.0|1.8] [--width INCHES] [--length INCHES] [--out DIR] [--metadata ...]
+                                         [--process [PIPELINE OPTIONS]]
            phastphoto process [--sides picture|both|back|fast] [--out DIR] [--software-crop]
                               [--metadata [--metadata-serial]]
                               [PIPELINE OPTIONS]
@@ -60,6 +63,7 @@ let usage = """
     -document or --document selects 300 dpi, 24-bit RGB, up to 36 inches. Load documents face down.
     Each template enables duplex scanning, hardware crop and deskew. Use --dpi or --color to override the defaults.
     Long documents use the maximum for the selected dpi. Feed one sheet at a time.
+    --glass scans the one page on a flatbed, face down: 300 dpi, 24-bit RGB, 8.5 x 11.7 inches. Not yet tried on hardware.
     --on-start: wait for the FF-680W Start button, then scan one stack over Wi-Fi or --usb.
 
     pipeline options: [--no-crop] [--keep-blank-backs] [--duplicates flag|skip|off] [--enhance] [--no-rotate]
@@ -406,11 +410,14 @@ func describe(_ page: SpooledPage) -> String {
     case "scan":
         var settings = try scanSettings(from: &arguments)
         let documents = settings.profile == .documents || settings.profile == .longDocuments
-        let mode = try sideMode(default: .both)
+        let glass = settings.source == .glass
+        let mode = try sideMode(default: glass ? .fast : .both)  // face down on the glass: side A is the picture
+        guard !glass || mode == .fast else { throw UsageError(description: "--glass scans one side: leave out --sides") }
         settings = settings.with(sideMode: mode)
         let watch = flag("--watch")
         let onStart = flag("--on-start")
         guard !(onStart && watch) else { throw UsageError(description: "--on-start and --watch cannot be combined") }
+        guard !(glass && (onStart || watch)) else { throw UsageError(description: "--glass scans once: leave out --on-start and --watch") }
         let out = URL(filePath: try option("--out") ?? "scans", directoryHint: .isDirectory)
         let process = flag("--process")
         let metadataSerial = flag("--metadata-serial")

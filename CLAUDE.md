@@ -73,10 +73,15 @@ small and hot loops on unsafe buffers. Do not tune crop, ink or duplicate thresh
   (`ScannedPage.hardwareCropped`) have no backing, so the pipeline must not crop them in software. (ffscan, on
   newer firmware, found `CRP ` a no-op and never sends it.)
 
-- **Other ESC/I-2 models are accepted but untested.** `ScannerModel.all` (82 models, from SANE's epsonds backend:
+- **Other ESC/I-2 models are accepted but untested.** `ScannerModel.all` (81 models: 80 from SANE's epsonds backend, plus the FF-640:
   facts only, never its GPL code) drives discovery, the session's model check and USB matching. Never call them
-  supported or tested in docs; set `isTested` on a model only after a hardware run. Keep the iPad driver's
+  supported or tested in docs; set `isTested` on a model only after a hardware run.
+  `saneStatus` is SANE's claim about its own backend, a hint for what to try first, never support here. Keep the iPad driver's
   `idProductArray` in step with the list (`ScannerModelTests` checks it).
+
+- **Glass** (`ScanSettings.glass`, `#FB `): written from SANE's behaviour and tested only with `SimulatedScanner(.et2710)`.
+  One page per scan; its `#pen` ends the transfer, so never poll `IMG ` after it. Don't call it working until a
+  hardware run (docs/ROADMAP.md).
 
 ## Conventions
 

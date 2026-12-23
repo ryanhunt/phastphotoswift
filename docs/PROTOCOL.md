@@ -398,15 +398,37 @@ reports USB `04B8:015F`. Confirm the descriptors, expected `#PRD` of `FF-640` an
   `ScannerModel.maximumBlockSize` (also 256 KiB for the ES-60WW and ES-60WB, which share the ES-60W's USB ID).
 - **Upside-down second side:** epsonds turns the back side of duplex scans (side B here) 180° for the DS-1610,
   DS-1630 and DS-1660W. This package leaves the pages as they come (`ScannerModel.backSideUpsideDown`).
-- **Colour:** epsonds sets a colour matrix for some model families. This package doesn't; the FF-680W needs none.
+- **Colour:** epsonds sends a tone table to every model but the DS-1730, and a colour matrix to some families. This
+  package sends neither (except `fastFotoColor`), so colours differ a little from SANE's; the FF-680W needs none.
+  epsonds sends the DS-1730 no `#GMM` at all; nor does this package (`ScannerModel.hasFixedColor`).
 - **Untested printers.** Bonjour advertises a series name. `INFO #PRD` can instead contain `PID ` and four
   uppercase hexadecimal USB product ID digits. For example, ET-2700 and L4150 share `PID 1135`.
-  Query-only devices without a feeder stop before `PARA`.
-- **Feeder only.** Require `INFO #ADF`. Use `AMIN` and `AMAX` (fallback `AREA`) in hundredths of an inch.
+- **Feeder.** Require `INFO #ADF`. Use `AMIN` and `AMAX` (fallback `AREA`) in hundredths of an inch.
   The iPad driver matches interface 0. The Mac reads endpoints from the USB descriptors.
 - **Untested models.** Before `PARA`, check both `RSM` and `RSS` against `CAPA` lists or ranges, require JPEG
   and the selected colour and feeder flags, and send `PEDT` only when advertised. Omit absent `GMM` and
   `JPG` controls at their default settings. This uses control `CAPA`, separate from maintenance mode.
+
+The following also come from epsonds and its bug reports (read 24 Dec 2026). They are in the code, tried only with the
+simulator, and the FF-680W's command sequence is unchanged by them unless it sends the reply in question.
+
+- **Resolution:** epsonds notes that `#RSMi` isn't accepted everywhere and sends `#RSMd300#RSSd300` up to 999 dpi.
+  Models other than the FF-680W get the same form.
+- **Second scan:** the ES-60W answers `STAT` with an empty feeder after a scan, whatever is loaded, until `FIN ` and
+  a new `FS X` ([SANE issue 841](https://gitlab.com/sane-project/backends/-/issues/841)). epsonds now does this after
+  every feeder scan. `ScannerSession` does it before the next command, for models other than the FF-680W. epsonds also
+  sends `RESA` afterwards; this package doesn't.
+- **`#atnCAN `** in an `IMG ` reply: someone cancelled on the scanner. `ScannerSession` sends `CAN ` and throws
+  `cancelledOnScanner`.
+- **`#nrdBUSY` to `INFO`:** epsonds asks up to four times, 2 s apart. `ScannerSession.open()` does the same when the
+  reply has no `#PRD`.
+- **Glass:** the parameter block starts with `#FB ` and no flags, in place of `#ADF`. `INFO #FB AREA` gives the size
+  in hundredths of an inch and `CAPA #FB RSMS` the resolutions. epsonds doesn't ask `STAT` first (this package does,
+  and ignores `#ERRADF`), rounds the width down to a multiple of 8 pixels, measures from the left unless `#FB ALGN`
+  says otherwise, and takes the first `#pen` as the end: it sends no further `IMG `, and needs no `FIN ` before the
+  next `PARA`. What a scanner answers to an `IMG ` after that isn't known. **Not tried on hardware.**
+- **TLS (not in this package):** if port 1865 accepts the connection but sends no welcome within 5 s, epsonds
+  reconnects to the same port with TLS. It doesn't say which models need that. Such a scanner times out here on Wi-Fi.
 
 ### ET-2710 queries
 
@@ -414,12 +436,14 @@ On 23 Dec 2026 `phastphoto info`, `capa` and `status` (macOS 27.3.1) worked on a
 multifunction printer. It was on Wi-Fi, reached by IPv4 address from another subnet, without Bonjour.
 No scan was tried. The model remains untested.
 
-- **`INFO`:** `#PRD` is `PID 1143` (shared with the L3150), `#VER` `FB  1.08`, `#IMX` 65535 × 65535 and
+- **`INFO`:** `#PRD` is `PID 1143`, padded to 16 characters with spaces (shared with the L3150), `#VER` `FB  1.08`, `#IMX` 65535 × 65535 and
   `#DSZ` 1536. `#FB ` has `ALGN` `LEFT`, `AREA` 850 × 1170 and `RESO` 1200. There is no `#ADF`.
-- **`CAPA`:** `#FB ` lists `RSMS` 75, 150, 300, 600 and 1200. `#RSM` lists the same values, and `#RSS`
+- **`CAPA`:** `#FB ` has `RSMS` `LIST` 75, 150, 300, 600 and 1200. `#RSM` lists the same values, and `#RSS`
   adds 400 and 2400. `#COL` `C024`, `M001`, `M008`; `#FMT` `RAW `, `JPG `; `#JPG` 1–100; `#THR` 0–255;
   `#GMM` `UG10`, `UG18`; `#GMT` `RED `, `GRN `, `BLU `, `MONO`; `#CMX` `UNIT`, `UM08`.
 - **`STAT`:** ready.
+
+`INFO` and `CAPA` were the same on 24 Dec 2026. `SimulatedScanner(.et2710)` answers with them.
 
 ## USB and Wi-Fi maintenance reads
 

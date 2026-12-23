@@ -20,6 +20,8 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     case settingsRejected(ESCI2Fields)
     /// An `#err` token during the scan.
     case scanFailed(ESCI2Fields)
+    /// Someone cancelled the scan on the scanner itself (`#atnCAN `).
+    case cancelledOnScanner
     /// The scanner sent nothing for this long while a scan was running.
     case noData(Duration)
     /// A body read returned no bytes before the body was complete.
@@ -31,8 +33,10 @@ public enum ScannerError: Error, Sendable, LocalizedError {
     /// `ScannerModel.all`.
     case unsupportedModel(String?)
     case fastFotoRequiresFF680W
-    /// `INFO` lists no document feeder (an all-in-one with only a flatbed): this package scans from the feeder only.
+    /// `INFO` lists no document feeder (an all-in-one with only a flatbed): scan with ``ScanSettings/glass``.
     case noDocumentFeeder(String?)
+    /// `INFO` lists no flatbed, and the scan asked for the glass.
+    case noGlass(String?)
 
     public var errorDescription: String? {
         switch self {
@@ -50,6 +54,7 @@ public enum ScannerError: Error, Sendable, LocalizedError {
         case .notReady(let status): "The scanner isn't ready: \(status)."
         case .settingsRejected(let fields): "The scanner rejected the settings: \(fields)."
         case .scanFailed(let fields): "Scan error: \(fields)."
+        case .cancelledOnScanner: "The scan was cancelled on the scanner."
         case .noData(let duration): "No data from the scanner for \(duration)."
         case .emptyReply: "The scanner sent an empty reply."
         case .sessionBusy: "The scanner session is still opening or scanning; wait for it to finish (or stop the scan) first."
@@ -58,7 +63,9 @@ public enum ScannerError: Error, Sendable, LocalizedError {
                 + "Epson's ESC/I-2 scanners and has been tested with the FastFoto FF-680W only."
         case .fastFotoRequiresFF680W: "FastFoto colour requires a verified FF-680W session."
         case .noDocumentFeeder(let model):
-            "The \(model ?? "scanner") has no document feeder, and this package scans from the feeder only."
+            "The \(model ?? "scanner") has no document feeder. Scan from the glass instead."
+        case .noGlass(let model):
+            "The \(model ?? "scanner") has no glass to scan from. Load the document feeder instead."
         }
     }
 }

@@ -58,6 +58,22 @@ extension SimulatedScanner {
         statusBody = Data()
     }
 
+    /// Lays a page on the glass (side A of `print`), for the next ``ScanSettings/glass`` scan: a wait while the carriage
+    /// moves, then `#pst` with the JPEG, then `#pen`. The feeder and the status stay as they are.
+    public func placeOnGlass(_ print: SimulatedPrint = .init(singleSided: fakeScanJPEG(width: 2544, requestedHeight: 3510),
+                                                             width: 2544, requestedHeight: 3510, height: 3510)) {
+        glassReplies = [
+            Reply(fields: ""),
+            Reply(fields: "#pst\(Self.number(print.width))d000\(Self.number(print.requestedHeight))#typIMGA", body: print.back),
+            Reply(fields: "#pen\(Self.number(print.width))\(Self.number(print.height))#typIMGA"),
+        ]
+    }
+
+    /// Someone presses cancel on the scanner while the page on the glass is being read.
+    public func cancelGlassScan() {
+        glassReplies = glassReplies.dropLast() + [Reply(fields: "#atnCAN ")]
+    }
+
     /// An empty feeder (`STAT` answers `#ERRADF PE  `, as hardware does), or a ready one.
     public func setFeederEmpty(_ empty: Bool = true) {
         statusBody = empty ? Data("#ERRADF PE  ".utf8) : Data()

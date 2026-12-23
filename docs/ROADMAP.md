@@ -456,8 +456,9 @@ The project targets Epson ESC/I-2 feeders. Open-source code that drives Epson sc
 | sane-airscan, SwiftESCL | GPL, MIT | eSCL (AirScan), not ESC/I-2 | Outside scope. Check eSCL separately from WSD |
 
 Use published model facts and protocol observations only. Keep the implementation independent and MIT licensed.
-Exclude other brands, flatbed acquisition, eSCL/AirScan and WSD. The 20 listed printer series
-are untested ESC/I-2 candidates. Only the feeder is in scope for scans. Collect
+Exclude other brands, eSCL/AirScan and WSD. The 20 listed printer series are untested ESC/I-2
+candidates. Scans from the glass are in scope since 24 Dec 2026: iOS has no scanner API, and
+[sane-airscan](https://github.com/alexpevzner/sane-airscan) lists the ET-2710, ET-2810, L3250 and XP-2100 without eSCL. Collect
 [query and scan reports](TEST-YOUR-SCANNER.md) separately, including native macOS availability.
 
 ### Phase 1 — ESC/I-2 feeder capabilities (implemented, simulator tested)
@@ -467,6 +468,17 @@ are untested ESC/I-2 candidates. Only the feeder is in scope for scans. Collect
 - Preserve the tested FF-680W acquisition sequence, model block-size limits and retry without `#BSZ`.
 - Include the [FF-640 as untested](PROTOCOL.md#other-esci-2-models-local-note-untested) in discovery,
   session checks and the Mac and iPad USB lists. Only the FF-680W has hardware results.
+
+### Glass scanning (implemented, simulator tested) — first scan on an ET-2710 [HW]
+
+`ScanSettings.glass` and `scan --glass` follow SANE's epsonds. Someone must be at the printer for the first scan: a
+scanner that stops answering stays locked until it is switched off and on.
+
+1. `info`, `capa` and `status`, then `scan --glass --dpi 75` with a marked sheet. A small, quick scan first.
+2. `status` straight after, then a second scan. This shows whether the scanner is free after `#pen` without `FIN `.
+3. 300 and 600 dpi. Compare the size, the origin corner, the orientation and the last lines with the sheet.
+4. Two scans in one session, cancelling the task mid-page, then an iPhone over Wi-Fi.
+5. A scanner with both (DS-1630, DS-1660W, DS-1730): a glass scan with the feeder empty.
 
 ### Phase 2 — Verify the FF-640 and a document feeder [HW]
 

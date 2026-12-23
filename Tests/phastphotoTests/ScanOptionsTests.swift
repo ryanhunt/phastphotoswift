@@ -34,7 +34,8 @@ import Testing
 
     @Test func onlyOneTemplatePerScan() {
         for input in [["-photo", "-document"], ["-photo", "--photo"], ["-document", "-document"],
-                      ["--preset", "long-documents", "--document"], ["-photo", "--preset", "photos"]] {
+                      ["--preset", "long-documents", "--document"], ["-photo", "--preset", "photos"],
+                      ["--glass", "-document"]] {
             var args = input
             #expect(throws: UsageError.self) { try scanSettings(from: &args) }
         }
@@ -73,9 +74,20 @@ import Testing
                       ["--crop-margin", "1", "--no-hardware-crop"], ["--double-feed", "2"],
                       ["--gray", "--color", "red"], ["--color", "other"], ["--gamma", "2.2"],
                       ["--preset", "long-documents", "--dpi", "600", "--length", "54"],
-                      ["--no-deskew", "--deskew"], ["--color"]] {
+                      ["--no-deskew", "--deskew"], ["--color"], ["--glass", "--deskew"], ["--glass", "--double-feed", "1"],
+                      ["--glass", "--crop-margin", "2"], ["--glass", "--fastfoto-color", "--gray"]] {
             var args = input
             #expect(throws: (any Error).self) { try scanSettings(from: &args) }
         }
+    }
+
+    @Test func glass() throws {
+        var args = ["--glass", "--out", "scans"]
+        #expect(try scanSettings(from: &args) == .glass)
+        #expect(args == ["--out", "scans"])
+        args = ["--glass", "--dpi", "1200", "--gray", "--width", "4", "--length", "6", "--quality", "95"]
+        let settings = try scanSettings(from: &args)
+        #expect(args.isEmpty && settings.source == .glass && settings.resolution == 1200 && settings.colorMode == .gray)
+        #expect(settings.widthInches == 4 && settings.maximumLengthInches == 6 && settings.jpegQuality == 95)
     }
 }
