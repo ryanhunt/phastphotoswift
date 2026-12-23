@@ -10,14 +10,14 @@ Then choose a [scan profile](#ff-680w-scan-profiles), listen for Start over
 
 Use Swift 6 and macOS 13, iOS 16 or iPadOS 16 or later. The package has no third-party dependencies.
 In Xcode, add `https://github.com/ryanhunt/phastphotoswift.git` as a package dependency.
-Select **Up to Next Minor Version** from **0.5.12**. Before 1.0, a new minor version can change the API.
+Select **Up to Next Minor Version** from **0.5.13**. Before 1.0, a new minor version can change the API.
 
 For a Swift package, add the following entries to the dependencies and targets in `Package.swift`.
 Replace `MyApp` with the name of your target.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.12")),
+    .package(url: "https://github.com/ryanhunt/phastphotoswift.git", .upToNextMinor(from: "0.5.13")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
