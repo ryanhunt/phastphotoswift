@@ -237,23 +237,25 @@ public actor NetworkTransport: ScannerTransport {
         return parameters
     }
 
+    /// Cancelling the task ends this with a `CancellationError`.
     static func start(_ conn: NWConnection, queue: DispatchQueue, claim: Claim? = nil) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let once = OnceFlag()
+        try await StartWait.run { wait in
             conn.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if once.claim() { continuation.resume() }
+                    wait.end(.success(()))
                 case .waiting(let error), .failed(let error):
-                    if once.claim() { continuation.resume(throwing: ScannerError.connectionFailed(error.localizedDescription)) }
+                    wait.end(.failure(ScannerError.connectionFailed(error.localizedDescription)))
                 case .cancelled:
-                    if once.claim() { continuation.resume(throwing: ScannerError.connectionClosed) }
+                    wait.end(.failure(ScannerError.connectionClosed))
                 default:
                     break
                 }
             }
             guard let claim else { return conn.start(queue: queue) }
-            if !claim.start(on: queue), once.claim() { continuation.resume(throwing: CancellationError()) }
+            if !claim.start(on: queue) { wait.end(.failure(CancellationError())) }
+        } onCancel: {
+            if let claim { claim.giveUp() } else { conn.cancel() }
         }
     }
 
@@ -295,6 +297,52 @@ public actor NetworkTransport: ScannerTransport {
             data.append(chunk)
         }
         return data
+    }
+}
+
+/// Waits for a Network.framework object to start. One that is cancelled before it starts may never tell its state
+/// handler, not even when it is cancelled again, so a cancelled task ends the wait itself.
+final class StartWait: Sendable {
+    private struct State {
+        var result: Result<Void, Error>?
+        var continuation: CheckedContinuation<Void, Error>?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// `start` sets the state handler and starts the object. It isn't called if the task is cancelled by then.
+    static func run(_ start: (StartWait) -> Void, onCancel: @escaping @Sendable () -> Void) async throws {
+        let wait = StartWait()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if wait.begin(continuation) { start(wait) }
+            }
+        } onCancel: {
+            onCancel()
+            wait.end(.failure(CancellationError()))
+        }
+    }
+
+    /// The first result counts; later ones are ignored.
+    func end(_ result: Result<Void, Error>) {
+        let continuation = state.withLock { state in
+            guard state.result == nil else { return CheckedContinuation<Void, Error>?.none }
+            state.result = result
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume(with: result)
+    }
+
+    /// False if the wait has ended already.
+    private func begin(_ continuation: CheckedContinuation<Void, Error>) -> Bool {
+        let result = state.withLock { state in
+            if state.result == nil { state.continuation = continuation }
+            return state.result
+        }
+        guard let result else { return true }
+        continuation.resume(with: result)
+        return false
     }
 }
 

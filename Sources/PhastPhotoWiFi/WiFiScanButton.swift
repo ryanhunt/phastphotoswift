@@ -536,47 +536,45 @@ public struct WiFiScanButton: Sendable {
 
     static func start(_ listener: NWListener, queue: DispatchQueue,
                       incoming: AsyncThrowingStream<NWConnection, Error>.Continuation) async throws {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
-                let once = OnceFlag()
-                listener.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        if once.claim() { ready.resume() }
-                    case .waiting(let error), .failed(let error):
-                        if once.claim() { ready.resume(throwing: error) }
-                        incoming.finish(throwing: error)
-                    case .cancelled:
-                        if once.claim() { ready.resume(throwing: CancellationError()) }
-                        incoming.finish()
-                    default: break
-                    }
+        try await StartWait.run { wait in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    wait.end(.success(()))
+                case .waiting(let error), .failed(let error):
+                    wait.end(.failure(error))
+                    incoming.finish(throwing: error)
+                case .cancelled:
+                    wait.end(.failure(CancellationError()))
+                    incoming.finish()
+                default: break
                 }
-                listener.start(queue: queue)
             }
-        } onCancel: { listener.cancel() }
+            listener.start(queue: queue)
+        } onCancel: {
+            listener.cancel()
+        }
     }
 
     static func start(_ discovery: NWConnectionGroup, queue: DispatchQueue,
-                              announcements: AsyncThrowingStream<EpsonPushScan.Announcement, Error>.Continuation) async throws {
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
-                let once = OnceFlag()
-                discovery.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        if once.claim() { ready.resume() }
-                    case .waiting(let error), .failed(let error):
-                        if once.claim() { ready.resume(throwing: error) }
-                        announcements.finish(throwing: error)
-                    case .cancelled:
-                        if once.claim() { ready.resume(throwing: CancellationError()) }
-                        announcements.finish()
-                    default: break
-                    }
+                      announcements: AsyncThrowingStream<EpsonPushScan.Announcement, Error>.Continuation) async throws {
+        try await StartWait.run { wait in
+            discovery.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    wait.end(.success(()))
+                case .waiting(let error), .failed(let error):
+                    wait.end(.failure(error))
+                    announcements.finish(throwing: error)
+                case .cancelled:
+                    wait.end(.failure(CancellationError()))
+                    announcements.finish()
+                default: break
                 }
-                discovery.start(queue: queue)
             }
-        } onCancel: { discovery.cancel() }
+            discovery.start(queue: queue)
+        } onCancel: {
+            discovery.cancel()
+        }
     }
 }
