@@ -557,7 +557,7 @@ public struct WiFiScanButton: Sendable {
         } onCancel: { listener.cancel() }
     }
 
-    private static func start(_ discovery: NWConnectionGroup, queue: DispatchQueue,
+    static func start(_ discovery: NWConnectionGroup, queue: DispatchQueue,
                               announcements: AsyncThrowingStream<EpsonPushScan.Announcement, Error>.Continuation) async throws {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
