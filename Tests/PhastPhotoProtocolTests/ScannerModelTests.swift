@@ -39,6 +39,21 @@ import Testing
         #expect(ScannerModel.ff640.untestedNotice != nil)
     }
 
+    /// SANE's `epsonds.desc`, read 24 Dec 2026: 81 models, less the DS-5500 and DS-50000 (both untested there), with
+    /// WF-8510/8590 as two.
+    @Test func saneStatusFollowsItsDescriptionFile() {
+        func names(_ status: ScannerModel.SANEStatus?) -> Set<String> {
+            Set(ScannerModel.all.filter { $0.saneStatus == status }.map(\.name))
+        }
+        #expect(names(.complete).count == 65)
+        #expect(names(.good) == ["DS-60000", "DS-510"])
+        #expect(names(.untested) == ["DS-6500", "DS-7500", "DS-70000", "DS-560", "DS-40", "DS-760", "DS-860", "DS-520",
+                                     "PX-M7050 Series", "WF-8510 Series", "WF-8590 Series", "PX-M7050FX Series",
+                                     "WF-R8590 Series"])
+        #expect(names(nil) == ["FF-640"])
+        #expect(ScannerModel.all.filter { $0.saneStatus == .complete && !$0.isTested }.allSatisfy { $0.untestedNotice != nil })
+    }
+
     @Test func productIDs() {
         #expect(ScannerModel.ff680w.usbProductID == 0x016B)
         #expect(ScannerModel.usbProductIDs.first == 0x016B)
@@ -52,6 +67,7 @@ import Testing
     @Test func perModelDifferences() {
         let small = ScannerModel.all.filter { $0.maximumBlockSize < ScanSettings.defaultBlockSize }.map(\.name)
         #expect(Set(small) == ["DS-70", "DS-80W", "ES-50", "ES-55R", "ES-60W", "ES-65WR", "ES-60WW", "ES-60WB"])
+        #expect(ScannerModel.all.filter(\.hasFixedColor).map(\.name) == ["DS-1730"])
         #expect(ScannerModel.named("ES-50")?.maximumBlockSize == 262_144)
         #expect(ScannerModel.ff680w.maximumBlockSize == ScanSettings.defaultBlockSize)
         #expect(Set(ScannerModel.all.filter(\.backSideUpsideDown).map(\.name)) == ["DS-1610", "DS-1630", "DS-1660W"])

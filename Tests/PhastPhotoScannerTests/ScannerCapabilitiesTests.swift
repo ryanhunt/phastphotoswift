@@ -133,4 +133,33 @@ import Testing
         #expect(blocks[1].hasPrefix("#ADFDPLXCRP #COL"))
         #expect(blocks[1].hasSuffix("#ACQi0000000i0000000i0002250i0003375"))
     }
+
+    /// Models other than the FF-680W get `d` resolutions up to 999 dpi, as SANE sends them, and `i` above.
+    @Test func resolutionForm() {
+        func block(_ dpi: Int, _ c: ScannerCapabilities?) -> String {
+            String(decoding: ScanSettings(resolution: dpi, maximumLengthInches: 15).parameterBlock(for: c), as: UTF8.self)
+        }
+        #expect(block(300, capabilities()).contains("#RSMd300#RSSd300#ACQ"))
+        #expect(block(1200, capabilities()).contains("#RSMi0001200#RSSi0001200#ACQ"))
+        #expect(block(300, nil).contains("#RSMi0000300#RSSi0000300#ACQ"))
+    }
+
+    /// SANE sends the DS-1730 no gamma, even though a scanner may list some.
+    @Test func fixedColorSendsNoGamma() throws {
+        func capabilities(_ name: String) -> ScannerCapabilities {
+            let info = Data("#ADFAMAXd850i0001800#PRDh007\(name)".utf8) + Data([0])
+            let capa = "#COLC024#FMTJPG #GMMUG10UG18#RSMLISTd300#RSSLISTd300"
+            return ScannerCapabilities(info: ScannerInfo(fields: ESCI2Fields(parsing: info)),
+                                       fields: ESCI2Fields(parsing: Data(capa.utf8)))
+        }
+        var settings = ScanSettings(duplex: false, maximumLengthInches: 12, hardwareCrop: false)
+        try capabilities("DS-1730").validate(settings)
+        #expect(!String(decoding: settings.parameterBlock(for: capabilities("DS-1730")), as: UTF8.self).contains("#GMM"))
+        #expect(String(decoding: settings.parameterBlock(for: capabilities("DS-1630")), as: UTF8.self).contains("#GMMUG18"))
+        settings.gamma = .linear
+        try capabilities("DS-1630").validate(settings)
+        #expect(throws: ScanSettings.ValidationError.unsupportedSetting("GMM")) {
+            try capabilities("DS-1730").validate(settings)
+        }
+    }
 }

@@ -342,11 +342,11 @@ not calibrate the scanner or reproduce FastFoto's automatic corrections.
 ### Untested Epson printers
 
 All 20 series below are **untested** on USB and Wi-Fi. The package recognises their names and
-product IDs. A printer with no automatic document feeder can only be queried. A printer with
-a feeder must also advertise compatible JPEG and scan settings. The package uses ESC/I-2 only.
+product IDs. A printer with no automatic document feeder scans [from the glass](#scan-from-the-glass-untested).
+It must also advertise compatible JPEG and scan settings. The package uses ESC/I-2 only.
 On iPad the USB driver matches interface 0, which may belong to another printer function.
-An ET-2710 has answered `info`, `capa` and `status` over Wi-Fi. It has no feeder, so this package
-cannot scan with it ([details](PROTOCOL.md#et-2710-queries)).
+An ET-2710 has answered `info`, `capa` and `status` over Wi-Fi. It has no feeder, and no glass scan
+has been tried ([details](PROTOCOL.md#et-2710-queries)).
 
 | Family | Listed series |
 |---|---|
@@ -381,8 +381,15 @@ let session = ScannerSession(transport: transport, requiredModel: "FF-680W")
 
 - **What differs per model.** `ScannerSession` lowers `#BSZ` to `ScannerModel.maximumBlockSize` (256 KiB on the
   small portable scanners). On the DS-1610, DS-1630 and DS-1660W side B of a duplex scan comes out upside down
-  (`backSideUpsideDown`): turn it yourself.
-- **Feeder only.** A missing feeder in `INFO` gives `noDocumentFeeder`. The driver matches interface 0 on iPad.
+  (`backSideUpsideDown`): turn it yourself. The DS-1730 gets no gamma setting (`hasFixedColor`).
+- **SANE's rating.** `saneStatus` is what SANE's epsonds backend says about its own support for the model:
+  `.complete` (65 models), `.good` (2), `.untested` (13), or `nil` for the FF-640, which SANE doesn't list. Use it to
+  choose which model to try first. It is not a test of this package: only `isTested` is.
+- **Several scans in one session.** After a scan, a model other than the FF-680W gets `FIN ` and a new `FS X` before
+  the next command, because the ES-60W otherwise goes on reporting an empty feeder.
+- **Cancelled on the scanner.** `scan` throws `ScannerError.cancelledOnScanner` when someone cancels on the device.
+- **Feeder or glass.** `INFO` says which the scanner has (`hasDocumentFeeder`, `hasGlass`). Asking for one it lacks
+  gives `noDocumentFeeder` or `noGlass`. The driver matches interface 0 on iPad.
 - **Capabilities.** On an open session, inspect the feeder before choosing settings.
 
 ```swift
@@ -401,10 +408,37 @@ before `PARA`, including duplex, crop, deskew and double-feed options. Choose a 
 the advertised area. Missing geometry, JPEG, colour or either resolution axis prevents scanning.
 The CLI accepts custom settings outside the FF-680W presets. The named presets and standalone
 `ScanSettings.validate()` retain the FF-680W limits. The tested FF-680W and explicit `.unchecked`
-sessions keep their existing command sequence and validation.
+sessions keep their existing command sequence and validation. (A glass scan always checks the capabilities.)
 
-- **Tests.** `SimulatedScanner` answers as an FF-680W; set its `infoBody` to another model's `#PRD` to test how your
-  app handles it.
+- **Tests.** `SimulatedScanner` answers as an FF-680W, and `SimulatedScanner(.et2710)` as a flatbed printer. Set
+  `infoBody` to another model's `#PRD` to test how your app handles it.
+
+### Scan from the glass (untested)
+
+**No glass scan has been tried on hardware.** The commands follow SANE, and the tests use a simulator.
+The FF-680W has no glass.
+
+```swift
+try await ScannerSession.withSession(transport: transport) { session in
+    let limits = try await session.scannerCapabilities()
+    guard limits.info.hasGlass, let glass = limits.glassSize else { return }
+    var settings = ScanSettings.glass              // 300 dpi, colour, 8.5 x 11.7 in
+    settings.widthInches = min(settings.widthInches, glass.widthInches)
+    settings.maximumLengthInches = min(settings.maximumLengthInches, glass.lengthInches)
+    try await session.scan(settings) { page in ... }  // one page, side A
+}
+```
+
+- **One page for each `scan`.** Ask the person to change the page, then call `scan` again in the same session.
+- **Size.** The width and length are the area scanned, from the glass's origin. There is no offset setting.
+- **Resolution.** `supportsGlassResolution(_:)` says which the glass takes. The ET-2710 lists 75 to 1200 dpi.
+- **Feeder settings** (duplex, hardware crop and deskew, a crop margin, double-feed detection) are rejected with
+  `ValidationError.feederOnly`. `ScannerWatch` rejects the glass: nothing says when a new page is on it.
+- **An empty feeder** doesn't stop a glass scan on a scanner that has both. Use `status.isReady(for: .glass)`.
+- **Crop.** The page comes with everything around it. Software crop was measured on the FF-680W's backing, so check
+  its result against a white lid.
+
+On the command line use `swift run phastphoto --host 192.0.2.10 scan --glass --out scans`.
 
 ### Foreground Start on iOS 18 and iPadOS 18
 

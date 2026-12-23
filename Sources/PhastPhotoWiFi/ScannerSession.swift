@@ -85,6 +85,12 @@ public actor ScannerSession {
     private var state = State.closed
     /// The scanner took `FS X`, so it is owed a `FIN ` before the transport closes.
     private var finishOwed = false
+    /// A scan has run in this ESC/I-2 mode, and the model needs a fresh one before the next (``restartAfterScan()``).
+    private var restartOwed = false
+    /// The page on the glass has arrived whole, so there is nothing left to cancel.
+    private var glassTransferEnded = false
+    /// Between tries while `INFO` answers `#nrdBUSY`.
+    private var busyRetryDelay = Duration.seconds(2)
     private var openTask: Task<Void, Never>?
     private var openers: [Int: CheckedContinuation<Void, Error>] = [:]
     private var nextOpener = 0
@@ -219,6 +225,7 @@ public actor ScannerSession {
         try checkNotAbandoned()
         try await enterControlMode()
         finishOwed = true
+        restartOwed = false
         try checkNotAbandoned()
         // DHCP may have reassigned the address while waiting for a press.
         #if canImport(Network)
@@ -227,7 +234,15 @@ public actor ScannerSession {
         let startSerial: String? = nil
         #endif
         guard requiredModel != .unchecked || startSerial != nil else { return nil }
-        let info = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
+        var reply = try await exchange(.info)
+        // A scanner that is waking or restarting says #nrdBUSY and may leave out its model. SANE asks four times too.
+        for _ in 0 ..< 3 where reply.header.fields.first("nrd") == [.word("BUSY")]
+            && !ESCI2Fields(parsing: reply.body).contains("PRD") {
+            try await Task.sleep(for: busyRetryDelay)
+            try checkNotAbandoned()
+            reply = try await exchange(.info)
+        }
+        let info = ScannerInfo(fields: ESCI2Fields(parsing: reply.body))
         try checkNotAbandoned()
         guard requiredModel.accepts(info.productName) else { throw ScannerError.unsupportedModel(info.productName) }
         #if canImport(Network)
@@ -290,6 +305,7 @@ public actor ScannerSession {
     }
 
     // For tests: what is waiting, so that they can overlap calls without sleeping and hoping.
+    func setBusyRetryDelay(_ delay: Duration) { busyRetryDelay = delay }
     var openCallers: Int { openers.count }
     var closeCallers: Int { closeWaiters.count }
     var queuedExchanges: Int { wireWaiters.count }
@@ -317,7 +333,37 @@ public actor ScannerSession {
     /// opening or a scan is running this throws ``ScannerError/sessionBusy``.
     public func command(_ command: ESCI2Command, parameters: Data = Data()) async throws -> (header: ESCI2ReplyHeader, body: Data) {
         try requireReady()
+        if restartOwed { try await restartAfterScan() }
         return try await exchange(command, parameters: parameters, isQuery: true)
+    }
+
+    /// Leave ESC/I-2 mode and enter it again, keeping the connection and its lock. After a scan the ES-60W goes on
+    /// reporting an empty feeder until this is done, whatever is loaded (SANE issue 841, which does the same for every
+    /// feeder). Not sent to the FF-680W, which doesn't need it.
+    private func restartAfterScan() async throws {
+        await acquireWire()
+        defer { releaseWire() }
+        try requireReady()  // a scan or a close began while this waited
+        guard restartOwed else { return }  // another caller did it
+        do {
+            _ = try await exchangeOnWire(.finish)
+            finishOwed = false
+            // A cancelled caller must still allow the scanner to finish switching modes.
+            if let delay = transport.maintenanceModeDelay, delay > .zero {
+                await Task { try? await Task.sleep(for: delay) }.value
+            }
+            try await enterControlMode()
+            finishOwed = true
+            restartOwed = false
+        } catch {
+            finishOwed = false  // which mode the scanner is in is unknown: send it nothing more
+            if state == .ready {
+                beginClosing()
+                await transport.close()
+                endClosing()
+            }
+            throw error
+        }
     }
 
     /// The scanner never sends more than was asked for, so the 64-byte header comes first and the body is
@@ -501,7 +547,8 @@ public actor ScannerSession {
 
     // MARK: - Scanning
 
-    /// Feed every print in the tray, calling `onPage` for each side as it finishes.
+    /// Feed every print in the tray, calling `onPage` for each side as it finishes. With ``ScanSettings/glass``, scan
+    /// the one page on the flatbed (side A) instead; call it again for the next page.
     ///
     /// `onPage` runs inside the scan loop, and the scanner stalls while it runs: hand slow work (cropping,
     /// writing files, uploads) to another task. If `onPage` throws or the task is cancelled, the scan is
@@ -509,7 +556,7 @@ public actor ScannerSession {
     /// mid-page can jam the scanner. To stop cleanly call ``stopAfterCurrentPrint()``.
     ///
     /// Throws ``ScannerError/sessionBusy`` if the session is still opening or already scanning, and
-    /// ``ScannerError/noDocumentFeeder(_:)`` if `INFO` lists no feeder (an all-in-one with only a flatbed).
+    /// ``ScannerError/noDocumentFeeder(_:)`` or ``ScannerError/noGlass(_:)`` if `INFO` doesn't list the source asked for.
     ///
     /// ``ScanSettings/blockSize`` is lowered to the connected model's ``ScannerModel/maximumBlockSize``.
     @discardableResult
@@ -518,7 +565,12 @@ public actor ScannerSession {
         if settings.fastFotoColor, model != .ff680w {
             throw ScannerError.fastFotoRequiresFF680W
         }
-        if let info = cachedInfo, !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
+        let onGlass = settings.source == .glass
+        if let info = cachedInfo { try Self.requireSource(settings.source, in: info) }
+        if restartOwed {
+            try await restartAfterScan()
+            try requireReady()
+        }
         var settings = settings
         if let limit = model?.maximumBlockSize, let size = settings.blockSize, size > limit { settings.blockSize = limit }
         state = .scanning
@@ -528,7 +580,13 @@ public actor ScannerSession {
 
         try checkAbort()
         let limits: ScannerCapabilities?
-        if let info = cachedInfo, info.model != .ff680w {
+        var info = cachedInfo
+        if onGlass, info == nil {  // ModelRequirement.unchecked: the glass's size is still needed
+            let read = ScannerInfo(fields: ESCI2Fields(parsing: try await exchange(.info).body))
+            try Self.requireSource(.glass, in: read)
+            info = read
+        }
+        if let info, info.model != .ff680w {
             let fields = ESCI2Fields(parsing: try await exchange(.capabilities).body)
             let capabilities = ScannerCapabilities(info: info, fields: fields)
             try capabilities.validate(settings)
@@ -539,7 +597,7 @@ public actor ScannerSession {
         }
         try checkAbort()
         let status = Self.status(from: try await exchange(.status))
-        guard status.isReady else { throw ScannerError.notReady(status) }
+        guard status.isReady(for: settings.source) else { throw ScannerError.notReady(status) }
 
         var reply = try await exchange(.parameters, parameters: settings.parameterBlock(for: limits, includingBlockSize: true))
         let blockSizeAccepted = settings.blockSize != nil && reply.header.parametersAccepted
@@ -550,15 +608,24 @@ public actor ScannerSession {
         guard reply.header.parametersAccepted else { throw ScannerError.settingsRejected(reply.header.fields) }
 
         try checkAbort()
+        if !onGlass, let info = cachedInfo, info.model != .ff680w { restartOwed = true }
+        glassTransferEnded = false
         _ = try await exchange(.startTransfer)
         do {
             let width = settings.acquisitionWidth(for: limits)
-            let result = try await receivePages(duplex: settings.duplex, hardwareCrop: settings.hardwareCrop,
+            let result = try await receivePages(from: settings.source, duplex: settings.duplex, hardwareCrop: settings.hardwareCrop,
                                                 acquisitionWidth: width, onPage: onPage)
             return ScanSummary(pageCount: result.delivered, blockSizeAccepted: blockSizeAccepted, stoppedEarly: result.stopped)
         } catch {
-            _ = try? await exchange(.cancel)
+            if !glassTransferEnded { _ = try? await exchange(.cancel) }
             throw error
+        }
+    }
+
+    private static func requireSource(_ source: ScanSettings.Source, in info: ScannerInfo) throws {
+        switch source {
+        case .feeder: if !info.hasDocumentFeeder { throw ScannerError.noDocumentFeeder(info.productName) }
+        case .glass: if !info.hasGlass { throw ScannerError.noGlass(info.productName) }
         }
     }
 
@@ -613,8 +680,11 @@ public actor ScannerSession {
 
     /// Poll `IMG ` until the transfer is finished. Never stop while it returns empty replies: stopping early
     /// aborts the page, the print still ejects, and the scanner then reports a jam.
+    ///
+    /// The glass holds one page, so its `#pen` ends the transfer: SANE asks for nothing more after it, and starts the
+    /// next page with a new `PARA`.
     private func receivePages(
-        duplex: Bool, hardwareCrop: Bool, acquisitionWidth: Int, onPage: @Sendable (ScannedPage) async throws -> Void
+        from source: ScanSettings.Source, duplex: Bool, hardwareCrop: Bool, acquisitionWidth: Int, onPage: @Sendable (ScannedPage) async throws -> Void
     ) async throws -> (delivered: Int, stopped: Bool) {
         let clock = ContinuousClock()
         var index = 0
@@ -641,6 +711,7 @@ public actor ScannerSession {
                 stats[side, default: .init()].largestBlock = max(stats[side]?.largestBlock ?? 0, block.count)
                 stats[side, default: .init()].transferring += spent
             }
+            if fields["atn"].contains([.word("CAN ")]) { throw ScannerError.cancelledOnScanner }
             if fields.contains("err") { throw ScannerError.scanFailed(fields) }
 
             if let end = fields.first("pen"), end.count >= 2,
@@ -649,8 +720,10 @@ public actor ScannerSession {
                 let page = ScannedPage(index: index, side: side, width: width, height: height, jpeg: jpeg,
                                        stats: stats.removeValue(forKey: side) ?? .init(),
                                        hardwareCropped: hardwareCrop && width < acquisitionWidth)
+                if source == .glass { glassTransferEnded = true }
                 try await onPage(page)
                 delivered += 1
+                if source == .glass { return (delivered, false) }
                 let printComplete = side == .b || !duplex
                 if printComplete { index += 1 }
                 if fields.first("lft") == [.integer(0)], parts.isEmpty { return (delivered, false) }

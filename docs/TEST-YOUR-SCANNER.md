@@ -2,7 +2,8 @@
 
 A useful report can be as small as “my printer answered the queries and reported no feeder”.
 Only the FF-680W has been tested on hardware. All listed printers are **untested**.
-This test uses Epson ESC/I-2. It cannot scan from the glass or use AirScan.
+This test uses Epson ESC/I-2. It cannot use AirScan. The optional scan is for the document feeder.
+Scans from the glass are new and have not been tried on any device, so this guide leaves them out.
 
 ## Start here
 

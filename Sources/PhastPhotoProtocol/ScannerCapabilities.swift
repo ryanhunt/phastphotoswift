@@ -1,6 +1,6 @@
 import Foundation
 
-/// Control-mode INFO and CAPA for a sheet feeder. Unknown fields remain available in the raw replies.
+/// Control-mode INFO and CAPA for the feeder and the glass. Unknown fields remain available in the raw replies.
 public struct ScannerCapabilities: Hashable, Sendable {
     public enum Choices: Hashable, Sendable {
         case list([Int])
@@ -69,6 +69,12 @@ public struct ScannerCapabilities: Hashable, Sendable {
         Size(info.fields.values("ADF", named: "AMAX")) ?? Size(info.fields.values("ADF", named: "AREA"))
     }
 
+    /// The glass (`INFO` `#FB `), or `nil` for a scanner without one.
+    public var glassSize: Size? { Size(info.fields.values("FB ", named: "AREA")) }
+    /// The resolutions `CAPA` lists for the glass (`#FB RSMS`), if it does. They must also be in
+    /// ``mainResolutions`` and ``subResolutions``: see ``supportsGlassResolution(_:)``.
+    public var glassResolutions: Choices? { Choices(fields.values("FB ", named: "RSMS")) }
+
     /// Pixel limits for one image, independent of paper dimensions.
     public var maximumPixels: (width: Int, height: Int)? {
         guard let values = info.fields.first("IMX"), values.count == 2,
@@ -81,12 +87,21 @@ public struct ScannerCapabilities: Hashable, Sendable {
         dpi > 0 && mainResolutions?.contains(dpi) == true && subResolutions?.contains(dpi) == true
     }
 
+    public func supportsGlassResolution(_ dpi: Int) -> Bool {
+        supportsResolution(dpi) && glassResolutions?.contains(dpi) != false
+    }
+
     /// Validate without sending PARA. The FF-680W retains its measured profile limits.
     public func validate(_ settings: ScanSettings) throws {
-        guard info.hasDocumentFeeder else { throw ScanSettings.ValidationError.unsupportedSetting("ADF") }
+        let onGlass = settings.source == .glass
+        if onGlass {
+            guard info.hasGlass else { throw ScanSettings.ValidationError.unsupportedSetting("FB") }
+        } else {
+            guard info.hasDocumentFeeder else { throw ScanSettings.ValidationError.unsupportedSetting("ADF") }
+        }
         if info.model == .ff680w { return try settings.validate() }
         try settings.validateWireValues()
-        guard supportsResolution(settings.resolution) else {
+        guard onGlass ? supportsGlassResolution(settings.resolution) : supportsResolution(settings.resolution) else {
             throw ScanSettings.ValidationError.unsupportedResolution(settings.resolution)
         }
         func require(_ allowed: Bool, _ name: String) throws {
@@ -95,20 +110,25 @@ public struct ScannerCapabilities: Hashable, Sendable {
         try require(!settings.fastFotoColor, "FF-680W FastFoto colour")
         try require(imageFormats.contains("JPG"), "JPEG")
         try require(colorModes.contains(settings.colorMode), settings.colorMode.rawValue)
+        try require(info.model?.hasFixedColor != true || settings.gamma == .standard, "GMM")
         try require(gammas.contains(settings.gamma) || (fields["GMM"].isEmpty && settings.gamma == .standard), "GMM")
         try require(jpegQuality?.contains(settings.jpegQuality) ?? (fields["JPG"].isEmpty && settings.jpegQuality == 90), "JPG")
         if let margin = settings.cropMargin {
             try require(cropMargins?.contains(margin) == true, "CRP margin")
         }
         for flag in settings.requestedFlags { try require(feederFlags.contains(flag), flag) }
-        guard let maximumSize else { throw ScanSettings.ValidationError.unsupportedSetting("ADF size") }
+        let name = onGlass ? "FB" : "ADF"
+        let minimumSize = onGlass ? nil : minimumSize
+        guard let maximumSize = onGlass ? glassSize : maximumSize else {
+            throw ScanSettings.ValidationError.unsupportedSetting("\(name) size")
+        }
         let length = settings.maximumLengthInches
-        try require(length >= (minimumSize?.lengthInches ?? 0) && length <= maximumSize.lengthInches, "ADF length")
+        try require(length >= (minimumSize?.lengthInches ?? 0) && length <= maximumSize.lengthInches, "\(name) length")
         let width = settings.widthInches
         try require(width.isFinite && width > 0 && width >= (minimumSize?.widthInches ?? 0)
-                    && width <= maximumSize.widthInches, "ADF width")
+                    && width <= maximumSize.widthInches, "\(name) width")
         let dpi = Double(settings.resolution)
-        try require(width * dpi >= 1 && width * dpi < 65_536, "JPEG width")
+        try require(settings.acquisitionWidth(for: self) >= 1 && width * dpi < 65_536, "JPEG width")
         try require(maximumSize.widthInches * dpi < 10_000_000, "ACQ")
         if let maximumPixels {
             try require(Int(width * dpi) <= maximumPixels.width && Int(length * dpi) <= maximumPixels.height, "IMX")

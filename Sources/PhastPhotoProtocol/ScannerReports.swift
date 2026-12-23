@@ -44,6 +44,12 @@ public struct ScannerStatus: Hashable, Sendable, CustomStringConvertible {
     public var isBusy: Bool { notReadyReason == "BUSY" }
     /// No `#ERR` and no `#nrd`: photos are loaded and the scanner can start.
     public var isReady: Bool { errors.isEmpty && notReadyReason == nil }
+    /// Whether a scan from `source` can start. On the glass the feeder's own errors (`#ERRADF `: empty, open, jammed)
+    /// don't count: a scanner with both says its feeder is empty while a page lies on the glass. SANE doesn't look at
+    /// `STAT` at all before a glass scan.
+    public func isReady(for source: ScanSettings.Source) -> Bool {
+        source == .feeder ? isReady : notReadyReason == nil && errors.allSatisfy { $0.first == .word("ADF ") }
+    }
     /// `#ERRADF PE  `: nothing in the feeder.
     public var isFeederEmpty: Bool { errors.contains([.word("ADF "), .word("PE  ")]) }
     /// `#ERRADF PJ  `: paper jam.

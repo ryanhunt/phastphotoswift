@@ -22,8 +22,8 @@ For a Wi-Fi-only app, use `PhastPhotoWiFi` from version 0.5.8 or later.
 See the [iOS 18 document example](docs/DEVELOPER-GUIDE.md#wi-fi-only-document-scanning).
 
 **Only the FF-680W has been tested.** The FF-640, other Epson feeders and all 20 listed Epson
-multifunction printer series are **untested**. Printers can answer queries. Scanning requires
-a document feeder and compatible ESC/I-2 settings. The package cannot scan from the glass.
+multifunction printer series are **untested**. Scanning requires compatible ESC/I-2 settings.
+The package can also scan from the glass of a flatbed. We tested this only with a simulator.
 
 [Find your printer](docs/DEVELOPER-GUIDE.md#untested-epson-printers) or
 [test your scanner with an AI agent and share feedback](docs/TEST-YOUR-SCANNER.md).

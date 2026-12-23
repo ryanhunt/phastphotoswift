@@ -1,6 +1,6 @@
 import Foundation
 
-/// Settings for one scan of the feeder, encoded as a `PARA` parameter block.
+/// Settings for one scan of the feeder or the glass, encoded as a `PARA` parameter block.
 ///
 /// Both sides of a duplex scan always share these settings: `PARB` answers `#parFAIL` to everything.
 public struct ScanSettings: Hashable, Sendable {
@@ -25,6 +25,14 @@ public struct ScanSettings: Hashable, Sendable {
             case .longDocuments: Self.maximumLength(at: dpi)
             }
         }
+    }
+
+    /// Where the scanner reads from.
+    public enum Source: String, Hashable, Sendable, CaseIterable {
+        /// The document feeder (`#ADF`).
+        case feeder
+        /// The flatbed (`#FB `): one page, one side, whatever lies on the glass. The FF-680W has none.
+        case glass
     }
 
     public enum ColorMode: String, Hashable, Sendable, CaseIterable {
@@ -62,6 +70,9 @@ public struct ScanSettings: Hashable, Sendable {
     /// Image block size Epson's own engine sends (1 MiB).
     public static let defaultBlockSize = 1 << 20
 
+    /// Start from ``glass`` rather than changing this alone: duplex, hardware crop and deskew, a crop margin and
+    /// double-feed detection need the feeder, and a glass scan with any of them on is rejected.
+    public var source: Source
     /// Dots per inch, one of ``supportedResolutions``.
     public var resolution: Int
     public var colorMode: ColorMode
@@ -95,11 +106,13 @@ public struct ScanSettings: Hashable, Sendable {
     public private(set) var profile: Profile?
     private var lengthOverride: Double?
     /// The profile length follows changes to resolution until an explicit length is set.
+    /// On the glass this is the length scanned, from the glass's origin.
     public var maximumLengthInches: Double {
         get { lengthOverride ?? profile?.defaultLength(at: resolution) ?? 36 }
         set { lengthOverride = newValue }
     }
     /// Width of the strip read, centred like the feeder; clamped to 2–8.5 in. Narrower sends less data.
+    /// On the glass it starts at the glass's origin and is rounded down to a multiple of 8 pixels.
     public var widthInches: Double
     /// Image block size (`#BSZ`). Without it the scanner sends 64 KB blocks, each costing two round trips,
     /// which caps Wi-Fi throughput. `nil` leaves it out.
@@ -118,8 +131,10 @@ public struct ScanSettings: Hashable, Sendable {
         blockSize: Int? = ScanSettings.defaultBlockSize,
         hardwareCrop: Bool = true,
         cropMargin: Int? = nil,
-        fastFotoColor: Bool = false
+        fastFotoColor: Bool = false,
+        source: Source = .feeder
     ) {
+        self.source = source
         self.resolution = resolution
         self.colorMode = colorMode
         self.duplex = duplex
@@ -147,6 +162,8 @@ public struct ScanSettings: Hashable, Sendable {
     public enum ValidationError: Error, Hashable, Sendable, CustomStringConvertible {
         case unsupportedSetting(String)
         case fastFotoRequiresRGB
+        /// This setting (its ESC/I-2 name) needs the document feeder, and the scan is from the glass.
+        case feederOnly(String)
         case unsupportedResolution(Int)
         case jpegQualityOutOfRange(Int)
         case lengthOutOfRange(Double)
@@ -159,6 +176,7 @@ public struct ScanSettings: Hashable, Sendable {
         public var description: String {
             switch self {
             case .unsupportedSetting(let name): "scanner does not advertise the requested setting (\(name))"
+            case .feederOnly(let name): "a scan from the glass can't use \(name): it needs the document feeder"
             case .fastFotoRequiresRGB: "FastFoto colour requires an RGB scan"
             case .unsupportedResolution(let dpi): "unsupported resolution \(dpi) dpi"
             case .jpegQualityOutOfRange(let q): "JPEG quality \(q) is outside 1–100"
@@ -174,6 +192,9 @@ public struct ScanSettings: Hashable, Sendable {
     }
 
     package func validateWireValues() throws {
+        if source == .glass, let setting = requestedFlags.first ?? cropMargin.map({ _ in "CRP" }) {
+            throw ValidationError.feederOnly(setting)
+        }
         if fastFotoColor && colorMode != .color { throw ValidationError.fastFotoRequiresRGB }
         guard (1...9_999_999).contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
         guard (1...100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
@@ -189,6 +210,7 @@ public struct ScanSettings: Hashable, Sendable {
 
     /// Validate against the FF-680W. For other feeders use ScannerCapabilities.validate(_:).
     public func validate() throws {
+        guard source == .feeder else { throw ValidationError.unsupportedSetting("FB") }
         guard Self.supportedResolutions.contains(resolution) else { throw ValidationError.unsupportedResolution(resolution) }
         guard (1 ... 100).contains(jpegQuality) else { throw ValidationError.jpegQualityOutOfRange(jpegQuality) }
         guard (2 ... 240).contains(maximumLengthInches) else { throw ValidationError.lengthOutOfRange(maximumLengthInches) }
@@ -216,6 +238,10 @@ public struct ScanSettings: Hashable, Sendable {
     /// Use for stacks where every sheet is at most 36 inches long.
     public static let document = ScanSettings(profile: .documents)
 
+    /// The flatbed, 300 dpi, 24-bit RGB, 8.5 x 11.7 inches (the ET-2710's glass, which takes A4). Check the size
+    /// against ``ScannerCapabilities/glassSize``. **No glass scan has been tried on hardware.**
+    public static let glass = ScanSettings(duplex: false, maximumLengthInches: 11.7, hardwareCrop: false, source: .glass)
+
     /// The same settings as ``photo``.
     public static var photoDefaults: ScanSettings { .photo }
 
@@ -225,10 +251,10 @@ public struct ScanSettings: Hashable, Sendable {
     /// One long original at a time. Keep CRP with PEDT for paper-end detection on firmware 18.60.
     public static var longDocumentDefaults: ScanSettings { ScanSettings(profile: .longDocuments) }
 
-    /// These settings with `duplex` set for `mode` (`app.py:630`).
+    /// These settings with `duplex` set for `mode` (`app.py:630`). The glass has one side whatever the mode.
     public func with(sideMode mode: SideMode) -> ScanSettings {
         var copy = self
-        copy.duplex = mode.duplex
+        copy.duplex = mode.duplex && source == .feeder
         return copy
     }
 
@@ -275,7 +301,9 @@ public struct ScanSettings: Hashable, Sendable {
     }
 
     package func acquisitionWidth(for capabilities: ScannerCapabilities?) -> Int {
-        capabilities == nil ? acquisitionWidth : Int(widthInches * Double(resolution))
+        guard capabilities != nil else { return acquisitionWidth }
+        let width = Int(widthInches * Double(resolution))
+        return source == .glass ? width & ~7 : width  // SANE never asks for another width
     }
 
     /// FF-680W parameter block. The session supplies the connected feeder's geometry for other models.
@@ -287,29 +315,34 @@ public struct ScanSettings: Hashable, Sendable {
         let dpi = Double(resolution)
         let width = acquisitionWidth(for: capabilities)
         let length = Int(maximumLengthInches * dpi)
-        let fullWidth = capabilities?.maximumSize?.widthInches ?? Self.feederWidthInches
+        let onGlass = source == .glass
+        let fullWidth = (onGlass ? capabilities?.glassSize : capabilities?.maximumSize)?.widthInches ?? Self.feederWidthInches
         let spare = Int(fullWidth * dpi) - width
         let left: Int
-        switch capabilities?.info.fields.values("ADF", named: "ALGN")?.first {
+        switch capabilities?.info.fields.values(onGlass ? "FB " : "ADF", named: "ALGN")?.first {
         case .word("LEFT"): left = 0
         case .word("RIGT"), .word("RGHT"): left = spare
+        case nil where onGlass: left = 0
         default: left = spare / 2
         }
         let feederFlags = encodedFlags(paperEnd: capabilities?.feederFlags.contains("PEDT") ?? true)
 
         var p = ESCI2Parameters()
-        // #ADF takes its 4-character flags concatenated as one run of bytes
-        var data = Data("#ADF\(feederFlags)".utf8)
+        // #ADF takes its 4-character flags concatenated as one run of bytes; `#FB ` takes none
+        var data = Data((onGlass ? "#FB " : "#ADF\(feederFlags)").utf8)
         p.append("COL", .word(colorMode.rawValue))
         p.append("FMT", .word("JPG"))
         if capabilities == nil || capabilities?.jpegQuality != nil { p.append("JPG", .decimal(jpegQuality)) }
         if fastFotoColor {
             Self.appendFastFotoColor(to: &p)
-        } else if capabilities == nil || capabilities?.gammas.isEmpty == false {
+        } else if capabilities == nil || (capabilities?.gammas.isEmpty == false && capabilities?.info.model?.hasFixedColor != true) {
             p.append("GMM", .word(gamma.rawValue))
         }
-        p.append("RSM", .integer(resolution))
-        p.append("RSS", .integer(resolution))
+        // SANE notes that not every model takes the `i` form, and sends `d` up to 999 dpi. The FF-680W's tested
+        // block keeps `i`.
+        let dpiItem: ESCI2Parameters.Item = capabilities != nil && resolution <= 999 ? .decimal(resolution) : .integer(resolution)
+        p.append("RSM", dpiItem)
+        p.append("RSS", dpiItem)
         if hardwareCrop, let cropMargin { p.append("CRP", .integer(cropMargin)) }
         p.append("ACQ", .integer(left), .integer(0), .integer(width), .integer(length))
         if includingBlockSize, let blockSize {

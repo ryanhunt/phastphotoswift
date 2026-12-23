@@ -26,6 +26,9 @@ public enum WatchEvent: Sendable {
 /// }
 /// ```
 ///
+/// The feeder only: nothing tells a scanner that a new page lies on the glass, so ``run(onEvent:)`` throws for
+/// ``ScanSettings/Source/glass`` rather than scan it over and over.
+///
 /// On iOS the app must stay in the foreground; cancel the task (or use the session's
 /// ``ScannerSession/stopAfterCurrentPrint()``) to end the watch.
 public struct ScannerWatch: Sendable {
@@ -43,6 +46,7 @@ public struct ScannerWatch: Sendable {
     /// Run until the task is cancelled (returns normally) or a scan fails (throws). Errors from opening the
     /// scanner or reading its status are reported as ``WatchEvent/unreachable(_:)`` and retried.
     public func run(onEvent: @Sendable (WatchEvent) async throws -> Void) async throws {
+        guard settings.source == .feeder else { throw ScanSettings.ValidationError.feederOnly("a watch") }
         var lastNotice: String?
         do {
             while true {

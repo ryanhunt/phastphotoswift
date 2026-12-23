@@ -2,7 +2,7 @@ import Foundation
 import PhastPhotoProtocol
 import PhastPhotoScanner
 
-/// An in-memory ESC/I-2 scanner (an FF-680W) for tests, the package's own and an app's: no hardware, no network.
+/// An in-memory ESC/I-2 scanner (an FF-680W, or a printer with a glass) for tests, the package's own and an app's: no hardware, no network.
 /// It keeps the reply rules in docs/PROTOCOL.md that a real scanner punishes: a 64-byte header per command, bodies
 /// pulled with empty requests, never more than was asked for. Break one and the exchange throws a ``Violation``
 /// where a real scanner would hang or jam. Extend it when hardware teaches a new rule.
@@ -13,7 +13,7 @@ import PhastPhotoScanner
 /// let session = ScannerSession(transport: SimulatedTransport(scanner: scanner))
 /// ```
 ///
-/// ``load(prints:)`` and ``setFeederEmpty(_:)`` cover most app tests; the stored properties below script it reply by
+/// ``load(prints:)``, ``setFeederEmpty(_:)`` and ``placeOnGlass(_:)`` cover most app tests; the stored properties below script it reply by
 /// reply.
 public actor SimulatedScanner {
     /// One reply to `IMG `: the header's fields (such as `#psti0002550d000i0010800#typIMGA`) and a body.
@@ -35,6 +35,16 @@ public actor SimulatedScanner {
         case wouldHang(replyLength: Int)
         case bodyNotRead
         case malformedRequest
+        /// `IMG ` after the `#pen` of a glass scan. What a real scanner does then isn't known; SANE never asks.
+        case glassScanEnded
+    }
+
+    /// Whose `INFO` and `CAPA` to answer with.
+    public enum Device: Sendable {
+        case ff680w
+        /// A flatbed printer with no feeder, as it answered on 24 Dec 2026 (docs/PROTOCOL.md). Its scan replies are
+        /// modelled on SANE's code: no glass scan has been seen on hardware.
+        case et2710
     }
 
     public var infoBody = Data(("#ADFTYPEFEED#ADFDPLX1SCN#ADFALGNCNTR#ADFAREAd850i0001550"
@@ -49,6 +59,15 @@ public actor SimulatedScanner {
     /// Fields in the `STAT` reply header, such as `#nrdBUSY`.
     public var statusHeaderFields = ""
     public var acceptsBlockSize = true
+    /// How many `INFO`s to answer with `#nrdBUSY` and no body first, like a scanner that is still waking.
+    public var busyInfoReplies = 0
+    /// After a scan, report an empty feeder until the client leaves ESC/I-2 mode and enters it again, like the
+    /// ES-60W (SANE issue 841).
+    public var needsRestartAfterScan = false
+    private var restartNeeded = false
+    /// The rest of the replies to `IMG ` for a scan of the glass (``placeOnGlass(_:)``).
+    var glassReplies: [Reply] = []
+    private var scansGlass = false
     /// Replies to `IMG `, in order; `INVD` once they run out (unless ``feedsForever``).
     public var imageReplies: [Reply] = []
     /// Answer `IMG ` with empty replies forever, like a print stuck feeding.
@@ -66,7 +85,13 @@ public actor SimulatedScanner {
     private enum Mode { case control, maintenance }
     private var mode: Mode?
 
-    public init() {}
+    public init(_ device: Device = .ff680w) {
+        guard device == .et2710 else { return }
+        infoBody = Data(("#FB ALGNLEFT#FB AREAd850i0001170#FB RESOi0001200#IMXi0065535i0065535"
+            + "#PRDh010PID 1143        #VERh008FB  1.08#DSZi0001536").utf8)
+        capabilitiesBody = Data(("#FB RSMSLISTd075d150d300d600i0001200#COLLISTC024M001M008#FMTLISTRAW JPG #JPGRANGd001d100"
+            + "#THRRANGd000d255#GMMLISTUG10UG18#GMTLISTRED GRN BLU MONO#CMXLISTUNITUM08#RSMLISTd075d150d300d600i0001200#RSSLISTd075d150d300d400d600i0001200i0002400").utf8)
+    }
 
     /// Changes several properties in one step: `await scanner.configure { $0.feedsForever = true }`.
     public func configure(_ change: @Sendable (isolated SimulatedScanner) -> Void) { change(self) }
@@ -100,7 +125,10 @@ public actor SimulatedScanner {
 
         var name = command
         let reply: Reply
-        if command == "FIN " { self.mode = nil }
+        if command == "FIN " {
+            self.mode = nil
+            restartNeeded = false
+        }
         if mode == .maintenance {
             guard parameters.isEmpty || command == "PARA" else { throw Violation.wrongMode }
             switch command {
@@ -117,14 +145,31 @@ public actor SimulatedScanner {
             return Self.header(name, bodyLength: pendingBody.count, fields: "")
         }
         switch command {
+        case "INFO" where busyInfoReplies > 0:
+            busyInfoReplies -= 1
+            reply = Reply(fields: "#nrdBUSY")
         case "INFO": reply = Reply(fields: "", body: infoBody)
         case "CAPA": reply = Reply(fields: "", body: capabilitiesBody)
+        case "STAT" where restartNeeded: reply = Reply(fields: "", body: Data("#ERRADF PE  ".utf8))
         case "STAT": reply = Reply(fields: statusHeaderFields, body: statusBody)
         case "PARA":
             parameterBlocks.append(parameters)
             let hasBlockSize = parameters.range(of: Data("#BSZ".utf8)) != nil
+            scansGlass = parameters.starts(with: Data("#FB ".utf8))
+            let source = scansGlass ? "FB " : "ADF"
+            // `#FB ` takes no flags, and a scanner can't scan from what it doesn't have
+            guard ESCI2Fields(parsing: infoBody).contains(source),
+                  !scansGlass || ESCI2Fields(parsing: parameters).first(source) == [] else {
+                return Self.header(name, bodyLength: 0, fields: "#parFAIL#" + source)
+            }
             reply = Reply(fields: hasBlockSize && !acceptsBlockSize ? "#parFAIL#BSZ" : "#parOK  ")
-        case "TRDT", "CAN ", "FIN ": reply = Reply(fields: "")
+        case "TRDT":
+            restartNeeded = needsRestartAfterScan && !scansGlass
+            reply = Reply(fields: "")
+        case "CAN ", "FIN ": reply = Reply(fields: "")
+        case "IMG " where scansGlass:
+            guard !glassReplies.isEmpty else { throw Violation.glassScanEnded }
+            reply = glassReplies.removeFirst()
         case "IMG ":
             if !imageReplies.isEmpty {
                 reply = imageReplies.removeFirst()
