@@ -71,6 +71,17 @@ import Testing
         #expect(limit.isOver)
     }
 
+    /// The real timer, and the claim that opening a session starts its connection through.
+    @Test func aClaimWhoseTimerFiresBeforeItStarts() async throws {
+        let connection = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+        let limit = TimeLimit(connection, queue: Self.queue, after: .zero)
+        #expect(try await eventually { limit.isOver })
+        try await Self.letTheCancelFinish()
+        expectClosed(try await outcome(cancelled: false) {
+            try await NetworkTransport.start(connection, queue: Self.queue, limit: limit, claim: Claim(connection))
+        })
+    }
+
     /// The time runs out once the wait has begun, on a connection that says nothing about it.
     @Test func aWaitWhoseTimeRunsOut() async throws {
         let limit = TimeLimit(NWConnection(host: "127.0.0.1", port: 9, using: .tcp), queue: Self.queue, after: .seconds(600))
