@@ -64,8 +64,8 @@ public actor NetworkTransport: ScannerTransport {
     }
 
     private func greeting(on conn: NWConnection, claim: Claim? = nil) async throws -> ScannerHello {
-        try await guarded(conn) {
-            try await Self.start(conn, queue: queue, claim: claim)
+        try await guarded(conn) { limit in
+            try await Self.start(conn, queue: queue, limit: limit, claim: claim)
             let first = try await Self.receivePacket(conn, maximumLength: 1024)
             guard first.type == .hello else { throw ScannerError.unexpectedPacket(type: first.type.rawValue) }
             return ScannerHello(payload: first.payload)
@@ -89,7 +89,7 @@ public actor NetworkTransport: ScannerTransport {
                 try claim.willLock()
                 let answer: Result<ISPacket, Error>
                 do {
-                    answer = .success(try await guarded(conn) {
+                    answer = .success(try await guarded(conn) { _ in
                         try await Self.send(lock, on: conn)
                         return try await Self.receivePacket(conn, maximumLength: 1)
                     })
@@ -165,7 +165,7 @@ public actor NetworkTransport: ScannerTransport {
 
     private func exchange(_ request: ISPacket, maximumReplyLength: Int? = nil) async throws -> Data {
         guard let conn = connection else { throw ScannerError.notConnected }
-        return try await guarded(conn) {
+        return try await guarded(conn) { _ in
             try await Self.send(request, on: conn)
             let reply = try await Self.receivePacket(conn, maximumLength: maximumReplyLength)
             guard reply.type == request.type.reply else {
@@ -192,7 +192,7 @@ public actor NetworkTransport: ScannerTransport {
         guard let conn = connection else { throw ScannerError.notConnected }
         connection = nil
         defer { conn.cancel() }
-        let reply = try await guarded(conn) {
+        let reply = try await guarded(conn) { _ in
             try await Self.send(.unlock(), on: conn)
             return try await Self.receivePacket(conn, maximumLength: 0)
         }
@@ -206,15 +206,13 @@ public actor NetworkTransport: ScannerTransport {
     /// Runs `operation`, cancelling the connection if it takes longer than ``timeout``. The timer is a
     /// dispatch callback rather than a child task, so cancelling the calling task never leaves an exchange
     /// half done: a session has to stay in step with the scanner to send `CAN ` and `FIN `.
-    private func guarded<T>(_ conn: NWConnection, _ operation: () async throws -> T) async throws -> T {
-        let fired = OnceFlag()
-        let timer = DispatchWorkItem { if fired.claim() { conn.cancel() } }
-        queue.asyncAfter(deadline: .now() + timeout.dispatchInterval, execute: timer)
-        defer { timer.cancel() }
+    private func guarded<T>(_ conn: NWConnection, _ operation: (TimeLimit) async throws -> T) async throws -> T {
+        let limit = TimeLimit(conn, queue: queue, after: timeout)
+        defer { limit.stop() }
         do {
-            return try await operation()
+            return try await operation(limit)
         } catch {
-            if fired.isClaimed {
+            if limit.isOver {
                 if connection === conn { connection = nil }
                 throw ScannerError.timedOut
             }
@@ -237,23 +235,26 @@ public actor NetworkTransport: ScannerTransport {
         return parameters
     }
 
-    static func start(_ conn: NWConnection, queue: DispatchQueue, claim: Claim? = nil) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let once = OnceFlag()
+    /// Cancelling the task ends this with a `CancellationError`, and `limit` ends it with ``ScannerError/connectionClosed``.
+    static func start(_ conn: NWConnection, queue: DispatchQueue, limit: TimeLimit, claim: Claim? = nil) async throws {
+        try await StartWait.run { wait in
+            guard limit.covers(wait) else { return }
             conn.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if once.claim() { continuation.resume() }
+                    wait.end(.success(()))
                 case .waiting(let error), .failed(let error):
-                    if once.claim() { continuation.resume(throwing: ScannerError.connectionFailed(error.localizedDescription)) }
+                    wait.end(.failure(ScannerError.connectionFailed(error.localizedDescription)))
                 case .cancelled:
-                    if once.claim() { continuation.resume(throwing: ScannerError.connectionClosed) }
+                    wait.end(.failure(ScannerError.connectionClosed))
                 default:
                     break
                 }
             }
             guard let claim else { return conn.start(queue: queue) }
-            if !claim.start(on: queue), once.claim() { continuation.resume(throwing: CancellationError()) }
+            if !claim.start(on: queue) { wait.end(.failure(CancellationError())) }
+        } onCancel: {
+            if let claim { claim.giveUp() } else { conn.cancel() }
         }
     }
 
@@ -298,6 +299,58 @@ public actor NetworkTransport: ScannerTransport {
     }
 }
 
+/// Waits for a Network.framework object to start. One that is cancelled before it starts may never tell its state
+/// handler, not even when it is cancelled again, so a cancelled task ends the wait itself.
+final class StartWait: Sendable {
+    private struct State {
+        var result: Result<Void, Error>?
+        var continuation: CheckedContinuation<Void, Error>?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// `start` sets the state handler and starts the object. It isn't called if the task is cancelled by then.
+    /// A cancelled task always gets a `CancellationError`, even if `onCancel` makes the object report its end first.
+    static func run(_ start: (StartWait) -> Void, onCancel: @escaping @Sendable () -> Void) async throws {
+        let wait = StartWait()
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    if wait.begin(continuation) { start(wait) }
+                }
+            } onCancel: {
+                onCancel()
+                wait.end(.failure(CancellationError()))
+            }
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+
+    /// The first result counts; later ones are ignored.
+    func end(_ result: Result<Void, Error>) {
+        let continuation = state.withLock { state in
+            guard state.result == nil else { return CheckedContinuation<Void, Error>?.none }
+            state.result = result
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume(with: result)
+    }
+
+    /// False if the wait has ended already.
+    private func begin(_ continuation: CheckedContinuation<Void, Error>) -> Bool {
+        let result = state.withLock { state in
+            if state.result == nil { state.continuation = continuation }
+            return state.result
+        }
+        guard let result else { return true }
+        continuation.resume(with: result)
+        return false
+    }
+}
+
 /// An attempt at locking the scanner, which can be given up from any thread. Until the lock is sent, that cuts the
 /// connection. Afterwards it only leaves a mark: the attempt has to hear the answer to be able to unlock.
 final class Claim: Sendable {
@@ -338,6 +391,56 @@ final class Claim: Sendable {
             $0.isGivenUp = true
             if $0.hasStarted, !$0.isLocking { connection.cancel() }
         }
+    }
+}
+
+/// Cancels a connection that takes too long. If that happens before the connection starts, its state handler may never
+/// hear of it (see ``StartWait``), so this ends the wait for the start as well.
+final class TimeLimit: Sendable {
+    private struct State {
+        var isOver = false
+        var isStopped = false
+        var wait: StartWait?
+    }
+
+    private let connection: NWConnection
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(_ connection: NWConnection, queue: DispatchQueue, after duration: Duration) {
+        self.connection = connection
+        queue.asyncAfter(deadline: .now() + duration.dispatchInterval) { [weak self] in self?.expire() }
+    }
+
+    var isOver: Bool { state.withLock { $0.isOver } }
+
+    /// The work was done in time: leave the connection alone from now on.
+    func stop() {
+        state.withLock {
+            $0.isStopped = true
+            $0.wait = nil
+        }
+    }
+
+    /// False, with `wait` ended, if the time is up already.
+    func covers(_ wait: StartWait) -> Bool {
+        let isOver = state.withLock {
+            if !$0.isOver { $0.wait = wait }
+            return $0.isOver
+        }
+        if isOver { wait.end(.failure(ScannerError.connectionClosed)) }
+        return !isOver
+    }
+
+    func expire() {
+        let (expires, wait) = state.withLock { state -> (Bool, StartWait?) in
+            guard !state.isStopped, !state.isOver else { return (false, nil) }
+            state.isOver = true
+            defer { state.wait = nil }
+            return (true, state.wait)
+        }
+        guard expires else { return }
+        connection.cancel()
+        wait?.end(.failure(ScannerError.connectionClosed))
     }
 }
 

@@ -72,11 +72,10 @@ public struct ScannerHealthReader: Sendable {
         let conn = NWConnection(to: endpoint, using: NetworkTransport.parameters(for: endpoint, timeout: timeout))
         let queue = DispatchQueue(label: "PhastPhotoScanner.ScannerHealthReader.resolve")
         defer { conn.cancel() }
-        let timer = DispatchWorkItem { conn.cancel() }
-        queue.asyncAfter(deadline: .now() + timeout.dispatchInterval, execute: timer)
-        defer { timer.cancel() }
+        let limit = TimeLimit(conn, queue: queue, after: timeout)
+        defer { limit.stop() }
         try await withTaskCancellationHandler {
-            try await NetworkTransport.start(conn, queue: queue)
+            try await NetworkTransport.start(conn, queue: queue, limit: limit)
         } onCancel: { conn.cancel() }
         guard case .hostPort(let host, _) = conn.currentPath?.remoteEndpoint else {
             throw ScannerError.connectionFailed("couldn't look up the scanner's address")
@@ -173,17 +172,15 @@ actor SNMPClient: SNMPExchanging {
         guard !started else { return }
         started = true
         let conn = connection
-        let fired = OnceFlag()
-        let timer = DispatchWorkItem { if fired.claim() { conn.cancel() } }
-        queue.asyncAfter(deadline: .now() + max(timeout, Self.setupTimeout).dispatchInterval, execute: timer)
-        defer { timer.cancel() }
+        let limit = TimeLimit(conn, queue: queue, after: max(timeout, Self.setupTimeout))
+        defer { limit.stop() }
         do {
             try await withTaskCancellationHandler {
-                try await NetworkTransport.start(conn, queue: queue)
+                try await NetworkTransport.start(conn, queue: queue, limit: limit)
             } onCancel: { conn.cancel() }
         } catch {
-            // cancelled by the timer: report a timeout, whichever state the cancel produced
-            if fired.isClaimed { throw ScannerError.timedOut }
+            // ended by the time limit: report a timeout, whichever state the cancel produced
+            if limit.isOver { throw ScannerError.timedOut }
             throw error
         }
         receiveLoop()
