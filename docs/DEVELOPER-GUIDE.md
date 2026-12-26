@@ -257,28 +257,11 @@ the FF-680W or iX500 left the other responsive. Each old selection failed both w
 and after reconnection. Each scanner returned with a new attachment ID. No paper was fed.
 Selection between two Epson scanners on one hub has only been tested in simulation.
 
-### Scanner product images
+### Scanner pictures
 
-`PhastPhotoScanner` bundles transparent 320 × 320 PNGs for the FF-680W and FF-640. Pass the
-app's power state to select the open or closed image. Use the model from discovery
-(`scanner.knownModel`), the connected session (`await session.model`), or a saved model when
-the scanner is off.
-
-```swift
-import Foundation
-import PhastPhotoProtocol
-import PhastPhotoScanner
-
-let openImageURL = ScannerModel.ff680w.productImageURL(isPoweredOn: true)
-let closedImageURL = ScannerModel.ff680w.productImageURL(isPoweredOn: false)
-if let closedImageURL {
-    let png = try Data(contentsOf: closedImageURL)
-    // Pass the PNG to your app's image decoder.
-}
-```
-
-Other models return `nil`. A scanner that reports an empty feeder, a jam, or busy can still be
-powered on. `ScannerStatus.isReady` tells you whether scanning can start.
+The package includes no scanner pictures. Show your own picture, or a symbol such as SF Symbols'
+`scanner`. `ScannerModel.productImageURL(isPoweredOn:)` is deprecated and always returns `nil`;
+a later version removes it.
 
 ### FastFoto-compatible capture colour
 

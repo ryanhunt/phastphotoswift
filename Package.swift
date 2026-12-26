@@ -33,11 +33,7 @@ let package = Package(
         .target(name: "PhastPhotoWiFi", dependencies: ["PhastPhotoProtocol"]),
         .target(name: "PhastPhotoScanner",
                 dependencies: ["PhastPhotoWiFi", "PhastPhotoProtocol", "CPhastPhotoDriverKit",
-                               .target(name: "CPhastPhotoIOUSBLib", condition: .when(platforms: [.macOS]))],
-                resources: [
-                    .copy("Resources/epson-ff680w-off.png"), .copy("Resources/epson-ff680w-ready.png"),
-                    .copy("Resources/epson-ff640-off.png"), .copy("Resources/epson-ff640-ready.png"),
-                ]),
+                               .target(name: "CPhastPhotoIOUSBLib", condition: .when(platforms: [.macOS]))]),
         .target(name: "PhastPhotoImaging"),
         .target(name: "PhastPhotoVision", dependencies: ["PhastPhotoImaging"]),
         .target(name: "PhastPhotoPipeline",

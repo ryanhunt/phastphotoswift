@@ -88,15 +88,13 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var scannerArtwork: some View {
-        if let artwork = model.scannerArtwork,
-           let url = artwork.model.productImageURL(isPoweredOn: artwork.isConnected),
-           let image = UIImage(contentsOfFile: url.path) {
+        if let artwork = model.scannerArtwork {
             Section {
                 HStack {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 112, height: 112)
+                    Image(systemName: "scanner")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 64, height: 64)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(artwork.model.name).font(.headline)
